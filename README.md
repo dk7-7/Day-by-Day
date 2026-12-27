@@ -1,6 +1,6 @@
-# Cadence
+# Day by Day
 
-Cadence is an Android app for daily habits (walking, workout, aptitude, LeetCode, custom) and self-made courses tracked as dated to-dos, with reminders, streaks, progress charts, and offline sync.
+Day by Day is an Android app for daily habits (walking, workout, aptitude, LeetCode, custom) and self-made courses tracked as dated to-dos, with reminders, streaks, progress charts, and offline sync.
 
 ## Monorepo Structure
 

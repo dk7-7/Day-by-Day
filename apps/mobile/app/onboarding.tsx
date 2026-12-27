@@ -135,7 +135,7 @@ export default function OnboardingScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom', 'left', 'right']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <Text style={[styles.title, { color: theme.text }]}>Welcome to Cadence</Text>
+          <Text style={[styles.title, { color: theme.text }]}>Welcome to Day by Day</Text>
           <Text style={[styles.subtitle, { color: theme.textMuted }]}>
             Track your daily habits and turn self-made courses into calm, dated to-dos.
           </Text>

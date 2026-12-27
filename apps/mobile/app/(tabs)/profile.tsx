@@ -84,7 +84,7 @@ export default function ProfileScreen() {
 
           <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={{ fontSize: 16 * scaleFactor, fontWeight: '700', color: theme.text }}>
-              {profile?.displayName || 'Cadence User'}
+              {profile?.displayName || 'Day by Day User'}
             </Text>
             <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted }}>
               {profile?.email} · {profile?.timezone}

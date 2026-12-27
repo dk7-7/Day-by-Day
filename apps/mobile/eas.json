@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 13.0.0"
+    "version": ">= 13.0.0",
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
@@ -17,6 +18,15 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "http://10.176.60.162:3000",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1066955104463-ktkouge3go5alrun6dtl17agj5seb55n.apps.googleusercontent.com"
+      }
+    },
+    "production": {
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://cadence-api.onrender.com",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1066955104463-ktkouge3go5alrun6dtl17agj5seb55n.apps.googleusercontent.com"
       }
     }
