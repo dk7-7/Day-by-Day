@@ -1,0 +1,211 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isValidTime(val) {
+      return val is string && val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function isValidDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidSettings(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.remindersEnabled is bool
+        && data.quietHoursEnabled is bool
+        && isValidTime(data.quietHoursStart)
+        && isValidTime(data.quietHoursEnd)
+        && data.leetcodeUsername is string
+        && data.leetcodeUsername.size() <= 40
+        && data.theme in ['light', 'dark', 'system']
+        && data.textScale in ['standard', 'large', 'xlarge']
+        && data.onboardingCompleted is bool
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidHabit(data, userId, habitId) {
+      return data.id is string
+        && data.id == habitId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.type in ['walking', 'workout', 'aptitude', 'leetcode', 'custom']
+        && data.target is number
+        && data.target >= 1
+        && data.target <= 100000
+        && data.unit is string
+        && data.unit.size() >= 1
+        && data.unit.size() <= 24
+        && data.repeatDays is list
+        && data.repeatDays.size() >= 1
+        && data.repeatDays.size() <= 7
+        && data.repeatDays[0] is int
+        && data.repeatDays[0] >= 0
+        && data.repeatDays[0] <= 6
+        && isValidTime(data.reminderTime)
+        && data.reminderEnabled is bool
+        && (!('archived' in data) || data.archived is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidHabitLog(data, userId, logId) {
+      return data.id is string
+        && data.id == logId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.habitId is string
+        && isValidId(data.habitId)
+        && isValidDate(data.date)
+        && data.status in ['completed', 'skipped', 'partial']
+        && data.value is number
+        && data.value >= 0
+        && data.value <= 1000000
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCourse(data, userId, courseId) {
+      return data.id is string
+        && data.id == courseId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.level in ['beginner', 'intermediate', 'advanced']
+        && data.totalDays is number
+        && data.totalDays >= 1
+        && data.totalDays <= 90
+        && data.minutesPerDay is number
+        && data.minutesPerDay >= 5
+        && data.minutesPerDay <= 360
+        && isValidDate(data.startDate)
+        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 300))
+        && data.tasks is list
+        && data.tasks.size() <= 90
+        && (data.tasks.size() == 0 || (data.tasks[0] is map && data.tasks[0].title is string && data.tasks[0].title.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // User profile settings (private, owner-only)
+    match /users/{userId}/profile/{docId} {
+      allow get: if docId == 'settings' && isOwner(userId);
+      allow list: if false;
+      allow create: if docId == 'settings'
+        && isOwner(userId)
+        && incoming().keys().hasAll(['ownerId', 'remindersEnabled', 'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'leetcodeUsername', 'theme', 'textScale', 'onboardingCompleted', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'remindersEnabled', 'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'leetcodeUsername', 'theme', 'textScale', 'onboardingCompleted', 'updatedAt'])
+        && isValidSettings(incoming(), userId);
+      allow update: if docId == 'settings'
+        && isOwner(userId)
+        && isValidSettings(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['remindersEnabled', 'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'leetcodeUsername', 'theme', 'textScale', 'onboardingCompleted', 'updatedAt']);
+      allow delete: if docId == 'settings' && isOwner(userId);
+    }
+
+    // User habits
+    match /users/{userId}/habits/{habitId} {
+      allow get: if isOwner(userId) && isValidId(habitId);
+      allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(habitId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'name', 'type', 'target', 'unit', 'repeatDays', 'reminderTime', 'reminderEnabled', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'name', 'type', 'target', 'unit', 'repeatDays', 'reminderTime', 'reminderEnabled', 'archived', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && isValidHabit(incoming(), userId, habitId);
+      allow update: if isOwner(userId)
+        && isValidId(habitId)
+        && isValidHabit(incoming(), userId, habitId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'target', 'unit', 'repeatDays', 'reminderTime', 'reminderEnabled', 'archived', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(habitId);
+    }
+
+    // User habit logs
+    match /users/{userId}/logs/{logId} {
+      allow get: if isOwner(userId) && isValidId(logId);
+      allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(logId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'habitId', 'date', 'status', 'value', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'habitId', 'date', 'status', 'value', 'updatedAt'])
+        && isValidHabitLog(incoming(), userId, logId);
+      allow update: if isOwner(userId)
+        && isValidId(logId)
+        && isValidHabitLog(incoming(), userId, logId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().habitId == existing().habitId
+        && incoming().date == existing().date
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'value', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(logId);
+    }
+
+    // User courses
+    match /users/{userId}/courses/{courseId} {
+      allow get: if isOwner(userId) && isValidId(courseId);
+      allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(courseId)
+        && incoming().keys().hasAll(['id', 'ownerId', 'title', 'level', 'totalDays', 'minutesPerDay', 'startDate', 'tasks', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'title', 'level', 'totalDays', 'minutesPerDay', 'startDate', 'coverUrl', 'tasks', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && isValidCourse(incoming(), userId, courseId);
+      allow update: if isOwner(userId)
+        && isValidId(courseId)
+        && isValidCourse(incoming(), userId, courseId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'level', 'totalDays', 'minutesPerDay', 'startDate', 'coverUrl', 'tasks', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(courseId);
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Cadence",
+    "slug": "cadence",
+    "version": "1.0.0",
+    "scheme": "cadence",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#2563eb"
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Allow Cadence to count your daily walking steps."
+        }
+      ],
+      "react-native-health-connect"
+    ],
+    "android": {
+      "package": "com.cadence.app",
+      "permissions": [
+        "android.permission.ACTIVITY_RECOGNITION",
+        "android.permission.health.READ_STEPS",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "712ba14a-1e68-4c88-8bc8-c0bb02d67d37"
+      }
+    }
+  }
+}
