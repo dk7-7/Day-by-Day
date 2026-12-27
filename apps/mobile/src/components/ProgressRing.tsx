@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import type { AppTheme } from '../theme';
 
@@ -18,21 +18,26 @@ export function ProgressRing({
   theme,
   scaleFactor = 1,
 }: ProgressRingProps) {
-  const size = 92;
-  const strokeWidth = 9;
+  const size = 104;
+  const strokeWidth = 10;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, percent));
   const strokeDashoffset = circumference - (clamped / 100) * circumference;
+
+  const badgeText =
+    total === 0 ? 'Ready' : clamped >= 100 ? 'Complete' : clamped >= 50 ? 'Halfway+' : 'In progress';
+  const badgeBg = clamped >= 100 && total > 0 ? theme.successBg : theme.primarySoft;
+  const badgeColor = clamped >= 100 && total > 0 ? theme.success : theme.primary;
 
   return (
     <View
       accessible
       accessibilityRole="progressbar"
       accessibilityLabel={`Daily progress ${clamped} percent, ${completed} of ${total} items completed`}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}
+      style={styles.row}
     >
-      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={[styles.ringWrap, { width: size, height: size }]}>
         <Svg width={size} height={size}>
           <Circle
             cx={size / 2}
@@ -46,7 +51,7 @@ export function ProgressRing({
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke={clamped >= 100 ? theme.success : theme.primary}
+            stroke={clamped >= 100 && total > 0 ? theme.success : theme.primary}
             strokeWidth={strokeWidth}
             strokeDasharray={`${circumference} ${circumference}`}
             strokeDashoffset={strokeDashoffset}
@@ -56,32 +61,40 @@ export function ProgressRing({
             fill="none"
           />
         </Svg>
-        <Text
-          style={{
-            position: 'absolute',
-            fontSize: 18 * scaleFactor,
-            fontWeight: '700',
-            color: theme.text,
-          }}
-        >
-          {clamped}%
-        </Text>
+        <View style={styles.centerText}>
+          <Text style={{ fontSize: 21 * scaleFactor, fontWeight: '800', color: theme.text }}>
+            {clamped}%
+          </Text>
+        </View>
       </View>
 
-      <View style={{ flex: 1 }}>
-        <Text style={{ fontSize: 17 * scaleFactor, fontWeight: '700', color: theme.text }}>
+      <View style={styles.infoCol}>
+        <View style={[styles.pill, { backgroundColor: badgeBg }]}>
+          <Text style={{ fontSize: 11 * scaleFactor, fontWeight: '700', color: badgeColor }}>
+            {badgeText}
+          </Text>
+        </View>
+        <Text style={{ fontSize: 18 * scaleFactor, fontWeight: '800', color: theme.text, marginTop: 6 }}>
           {total === 0
             ? 'Nothing scheduled'
             : clamped >= 100
-              ? 'All done for today'
+              ? 'All done for today!'
               : `${completed} of ${total} completed`}
         </Text>
-        <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, marginTop: 4 }}>
+        <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, marginTop: 4, lineHeight: 18 }}>
           {total === 0
-            ? 'Tap + below to add a habit or plan a course.'
-            : 'Tap a habit to tick it off, or skip without losing your streak.'}
+            ? 'Tap + below to add a habit or create a course.'
+            : 'Tap to tick off, or skip without breaking your streak.'}
         </Text>
       </View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  ringWrap: { alignItems: 'center', justifyContent: 'center' },
+  centerText: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
+  infoCol: { flex: 1 },
+  pill: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+});

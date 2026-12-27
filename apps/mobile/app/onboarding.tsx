@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import type { HabitType } from '@cadence/shared';
 import { api } from '../src/api/client';
@@ -135,6 +136,9 @@ export default function OnboardingScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom', 'left', 'right']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+          <View style={[styles.brandBadge, { backgroundColor: theme.primarySoft }]}>
+            <Ionicons name="sunny" size={28} color={theme.primary} />
+          </View>
           <Text style={[styles.title, { color: theme.text }]}>Welcome to Day by Day</Text>
           <Text style={[styles.subtitle, { color: theme.textMuted }]}>
             Track your daily habits and turn self-made courses into calm, dated to-dos.
@@ -263,7 +267,8 @@ export default function OnboardingScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { padding: 20, gap: 16 },
-  title: { fontSize: 28, fontWeight: '800', marginTop: 12 },
+  brandBadge: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
+  title: { fontSize: 28, fontWeight: '800' },
   subtitle: { fontSize: 15, lineHeight: 22 },
   card: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 12 },
   sectionTitle: { fontSize: 18, fontWeight: '700' },

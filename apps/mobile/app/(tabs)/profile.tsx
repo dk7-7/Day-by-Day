@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import {
   formatLogsAsCsv,
@@ -32,6 +33,9 @@ export default function ProfileScreen() {
   const [leetcodeUsername, setLeetcodeUsername] = useState(profile?.leetcodeUsername ?? '');
   const [budgetInput, setBudgetInput] = useState(String(profile?.dailyStudyBudgetMinutes ?? 60));
   const [message, setMessage] = useState<string | null>(null);
+
+  const displayName = profile?.displayName || 'Day by Day User';
+  const initial = displayName.trim().charAt(0).toUpperCase() || 'D';
 
   const saveUsername = async () => {
     await updateProfile({ leetcodeUsername: leetcodeUsername.trim() });
@@ -58,7 +62,7 @@ export default function ProfileScreen() {
 
   const handleExportCsv = async () => {
     const csv = formatLogsAsCsv(habits, logs);
-    await Share.share({ message: csv, title: 'Cadence habit export' });
+    await Share.share({ message: csv, title: 'Day by Day habit export' });
   };
 
   const handleDeleteAccount = () => {
@@ -78,21 +82,29 @@ export default function ProfileScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <Text style={{ fontSize: 24 * scaleFactor, fontWeight: '800', color: theme.text }}>
+          <Text style={{ fontSize: 26 * scaleFactor, fontWeight: '800', color: theme.text }}>
             Profile
           </Text>
 
-          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <Text style={{ fontSize: 16 * scaleFactor, fontWeight: '700', color: theme.text }}>
-              {profile?.displayName || 'Day by Day User'}
-            </Text>
-            <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted }}>
-              {profile?.email} · {profile?.timezone}
-            </Text>
+          <View style={[styles.heroCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={[styles.avatar, { backgroundColor: theme.primarySoft }]}>
+              <Text style={{ fontSize: 20, fontWeight: '800', color: theme.primary }}>{initial}</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 17 * scaleFactor, fontWeight: '800', color: theme.text }}>
+                {displayName}
+              </Text>
+              <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, marginTop: 2 }}>
+                {profile?.email} · {profile?.timezone}
+              </Text>
+            </View>
           </View>
 
           {message ? (
-            <Text style={{ color: theme.primary, fontWeight: '600', fontSize: 13 }}>{message}</Text>
+            <View style={[styles.toastCard, { backgroundColor: theme.primarySoft }]}>
+              <Ionicons name="information-circle" size={16} color={theme.primary} />
+              <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 13 }}>{message}</Text>
+            </View>
           ) : null}
 
           <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -102,7 +114,7 @@ export default function ProfileScreen() {
                 value={budgetInput}
                 onChangeText={setBudgetInput}
                 keyboardType="number-pad"
-                style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.bg }]}
               />
               <Pressable
                 onPress={() => void saveBudget()}
@@ -122,7 +134,7 @@ export default function ProfileScreen() {
                 autoCapitalize="none"
                 placeholder="username"
                 placeholderTextColor={theme.textMuted}
-                style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.bg }]}
               />
               <Pressable
                 onPress={() => void saveUsername()}
@@ -135,14 +147,15 @@ export default function ProfileScreen() {
 
           <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={styles.switchRow}>
-              <Text style={{ color: theme.text, fontWeight: '600', fontSize: 15 }}>Reminders</Text>
+              <Text style={{ color: theme.text, fontWeight: '700', fontSize: 15 }}>Reminders</Text>
               <Switch
                 value={profile?.remindersEnabled ?? true}
                 onValueChange={(v) => void handleToggleReminders(v)}
               />
             </View>
+            <View style={[styles.divider, { backgroundColor: theme.border }]} />
             <View style={styles.switchRow}>
-              <Text style={{ color: theme.text, fontWeight: '600', fontSize: 15 }}>
+              <Text style={{ color: theme.text, fontWeight: '700', fontSize: 15 }}>
                 Quiet hours ({profile?.quietHoursStart ?? '22:00'}–{profile?.quietHoursEnd ?? '07:00'})
               </Text>
               <Switch
@@ -171,7 +184,7 @@ export default function ProfileScreen() {
                     <Text
                       style={{
                         color: active ? '#FFFFFF' : theme.text,
-                        fontWeight: '600',
+                        fontWeight: '700',
                         textTransform: 'capitalize',
                       }}
                     >
@@ -200,7 +213,7 @@ export default function ProfileScreen() {
                     <Text
                       style={{
                         color: active ? '#FFFFFF' : theme.text,
-                        fontWeight: '600',
+                        fontWeight: '700',
                         textTransform: 'capitalize',
                       }}
                     >
@@ -216,20 +229,23 @@ export default function ProfileScreen() {
             onPress={() => void handleExportCsv()}
             style={[styles.outlineBtn, { borderColor: theme.border, backgroundColor: theme.card }]}
           >
-            <Text style={{ color: theme.text, fontWeight: '600' }}>Export habit logs (CSV)</Text>
+            <Ionicons name="download-outline" size={18} color={theme.text} />
+            <Text style={{ color: theme.text, fontWeight: '700' }}>Export habit logs (CSV)</Text>
           </Pressable>
 
           <Pressable
             onPress={() => void signOut()}
             style={[styles.outlineBtn, { borderColor: theme.border, backgroundColor: theme.card }]}
           >
-            <Text style={{ color: theme.text, fontWeight: '600' }}>Sign out</Text>
+            <Ionicons name="log-out-outline" size={18} color={theme.text} />
+            <Text style={{ color: theme.text, fontWeight: '700' }}>Sign out</Text>
           </Pressable>
 
           <Pressable
             onPress={handleDeleteAccount}
             style={[styles.outlineBtn, { borderColor: theme.danger, backgroundColor: theme.card }]}
           >
+            <Ionicons name="trash-outline" size={18} color={theme.danger} />
             <Text style={{ color: theme.danger, fontWeight: '700' }}>Delete account</Text>
           </Pressable>
 
@@ -243,12 +259,43 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { padding: 16, gap: 12 },
-  card: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 10 },
-  sectionTitle: { fontSize: 14, fontWeight: '700' },
+  heroCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  avatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toastCard: {
+    borderRadius: 12,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  card: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 10 },
+  sectionTitle: { fontSize: 14, fontWeight: '800' },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  input: { flex: 1, minHeight: 46, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, fontSize: 15 },
-  smallBtn: { minHeight: 46, paddingHorizontal: 16, borderRadius: 10, justifyContent: 'center' },
+  input: { flex: 1, minHeight: 46, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontSize: 15 },
+  smallBtn: { minHeight: 46, paddingHorizontal: 16, borderRadius: 12, justifyContent: 'center' },
   switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 },
-  choiceBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  outlineBtn: { minHeight: 48, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  divider: { height: 1, width: '100%' },
+  choiceBtn: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  outlineBtn: {
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

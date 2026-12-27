@@ -6,8 +6,17 @@ import {
   formatTimerSeconds,
   type Habit,
   type HabitLog,
+  type HabitType,
 } from '@cadence/shared';
 import type { AppTheme } from '../theme';
+
+const HABIT_ICONS: Record<HabitType, keyof typeof Ionicons.glyphMap> = {
+  walking: 'footsteps',
+  workout: 'barbell',
+  aptitude: 'bulb',
+  leetcode: 'code-slash',
+  custom: 'sparkles',
+};
 
 interface HabitRowProps {
   habit: Habit;
@@ -38,6 +47,8 @@ export function HabitRow({
   const isCompleted = status === 'completed';
   const isSkipped = status === 'skipped';
   const currentValue = log?.value ?? 0;
+  const ratio = Math.max(0, Math.min(1, habit.target > 0 ? currentValue / habit.target : 0));
+  const accent = theme.habitAccents[habit.type] ?? theme.habitAccents.custom;
 
   const [manualInput, setManualInput] = useState(String(currentValue || ''));
   const [timerRunning, setTimerRunning] = useState(false);
@@ -70,6 +81,7 @@ export function HabitRow({
           backgroundColor: theme.card,
           borderColor: isCompleted ? theme.success : theme.border,
           opacity: isSkipped ? 0.68 : 1,
+          shadowColor: theme.isDark ? '#000' : '#0F172A',
         },
       ]}
     >
@@ -86,8 +98,8 @@ export function HabitRow({
                 ? theme.success
                 : isSkipped
                   ? theme.cardMuted
-                  : 'transparent',
-              borderColor: isCompleted ? theme.success : theme.border,
+                  : accent.bg,
+              borderColor: isCompleted ? theme.success : isSkipped ? theme.border : accent.color,
             },
           ]}
         >
@@ -95,14 +107,16 @@ export function HabitRow({
             <Ionicons name="checkmark" size={22} color="#FFFFFF" />
           ) : isSkipped ? (
             <Ionicons name="remove" size={20} color={theme.textMuted} />
-          ) : null}
+          ) : (
+            <Ionicons name={HABIT_ICONS[habit.type]} size={20} color={accent.color} />
+          )}
         </Pressable>
 
         <Pressable onPress={onEdit} style={styles.titleArea} accessibilityLabel={`Edit ${habit.name}`}>
           <Text
             style={{
               fontSize: 16 * scaleFactor,
-              fontWeight: '600',
+              fontWeight: '700',
               color: theme.text,
               textDecorationLine: isCompleted ? 'line-through' : 'none',
             }}
@@ -117,24 +131,31 @@ export function HabitRow({
               style={[
                 styles.badge,
                 {
-                  backgroundColor: isCompleted
-                    ? theme.successBg
-                    : isSkipped
-                      ? theme.cardMuted
-                      : theme.cardMuted,
+                  backgroundColor: isCompleted ? theme.successBg : theme.cardMuted,
                 },
               ]}
             >
               <Text
                 style={{
                   fontSize: 11 * scaleFactor,
-                  fontWeight: '600',
+                  fontWeight: '700',
                   color: isCompleted ? theme.success : theme.textMuted,
                 }}
               >
                 {isCompleted ? 'Done' : isSkipped ? 'Skipped' : status === 'partial' ? 'In progress' : 'Pending'}
               </Text>
             </View>
+          </View>
+          <View style={[styles.progressTrack, { backgroundColor: theme.cardMuted }]}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${Math.round(ratio * 100)}%`,
+                  backgroundColor: isCompleted ? theme.success : accent.color,
+                },
+              ]}
+            />
           </View>
         </Pressable>
 
@@ -145,14 +166,13 @@ export function HabitRow({
             accessibilityLabel={`Skip ${habit.name} today`}
             style={[styles.skipBtn, { backgroundColor: theme.cardMuted }]}
           >
-            <Text style={{ fontSize: 12 * scaleFactor, fontWeight: '600', color: theme.textMuted }}>
+            <Text style={{ fontSize: 12 * scaleFactor, fontWeight: '700', color: theme.textMuted }}>
               Skip
             </Text>
           </Pressable>
         ) : null}
       </View>
 
-      {/* Type-specific quick controls */}
       {!isSkipped && habit.type === 'walking' ? (
         <View style={styles.inlineControls}>
           <TextInput
@@ -173,7 +193,7 @@ export function HabitRow({
             accessibilityLabel="Save steps"
             style={[styles.actionChip, { backgroundColor: theme.primary }]}
           >
-            <Text style={{ color: theme.primaryText, fontWeight: '600', fontSize: 13 }}>Save</Text>
+            <Text style={{ color: theme.primaryText, fontWeight: '700', fontSize: 13 }}>Save</Text>
           </Pressable>
           {onSyncSteps ? (
             <Pressable
@@ -182,8 +202,8 @@ export function HabitRow({
               accessibilityLabel="Sync steps from phone"
               style={[styles.actionChip, { backgroundColor: theme.cardMuted }]}
             >
-              <Ionicons name="footsteps-outline" size={14} color={theme.primary} />
-              <Text style={{ color: theme.primary, fontWeight: '600', fontSize: 13 }}>Sync</Text>
+              <Ionicons name="footsteps-outline" size={14} color={accent.color} />
+              <Text style={{ color: accent.color, fontWeight: '700', fontSize: 13 }}>Sync</Text>
             </Pressable>
           ) : null}
         </View>
@@ -197,18 +217,18 @@ export function HabitRow({
             accessibilityLabel={timerRunning ? 'Stop and save workout timer' : 'Start workout timer'}
             style={[
               styles.actionChip,
-              { backgroundColor: timerRunning ? theme.warning : theme.cardMuted },
+              { backgroundColor: timerRunning ? theme.warning : accent.bg },
             ]}
           >
             <Ionicons
               name={timerRunning ? 'stop' : 'play'}
               size={16}
-              color={timerRunning ? '#FFFFFF' : theme.text}
+              color={timerRunning ? '#FFFFFF' : accent.color}
             />
             <Text
               style={{
-                color: timerRunning ? '#FFFFFF' : theme.text,
-                fontWeight: '600',
+                color: timerRunning ? '#FFFFFF' : accent.color,
+                fontWeight: '700',
                 fontSize: 13,
               }}
             >
@@ -221,7 +241,7 @@ export function HabitRow({
             accessibilityLabel="Add 10 minutes"
             style={[styles.actionChip, { backgroundColor: theme.cardMuted }]}
           >
-            <Text style={{ color: theme.text, fontWeight: '600', fontSize: 13 }}>+10 min</Text>
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>+10 min</Text>
           </Pressable>
         </View>
       ) : null}
@@ -232,9 +252,9 @@ export function HabitRow({
             onPress={() => onLogValue(currentValue + 1)}
             accessibilityRole="button"
             accessibilityLabel="Add 1 question"
-            style={[styles.actionChip, { backgroundColor: theme.cardMuted }]}
+            style={[styles.actionChip, { backgroundColor: accent.bg }]}
           >
-            <Text style={{ color: theme.text, fontWeight: '600', fontSize: 13 }}>+1</Text>
+            <Text style={{ color: accent.color, fontWeight: '700', fontSize: 13 }}>+1</Text>
           </Pressable>
           <Pressable
             onPress={() => onLogValue(currentValue + 5)}
@@ -242,7 +262,7 @@ export function HabitRow({
             accessibilityLabel="Add 5 questions"
             style={[styles.actionChip, { backgroundColor: theme.cardMuted }]}
           >
-            <Text style={{ color: theme.text, fontWeight: '600', fontSize: 13 }}>+5</Text>
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>+5</Text>
           </Pressable>
         </View>
       ) : null}
@@ -253,9 +273,9 @@ export function HabitRow({
             onPress={() => onLogValue(currentValue + 1)}
             accessibilityRole="button"
             accessibilityLabel="Log 1 LeetCode problem"
-            style={[styles.actionChip, { backgroundColor: theme.cardMuted }]}
+            style={[styles.actionChip, { backgroundColor: accent.bg }]}
           >
-            <Text style={{ color: theme.text, fontWeight: '600', fontSize: 13 }}>+1 problem</Text>
+            <Text style={{ color: accent.color, fontWeight: '700', fontSize: 13 }}>+1 problem</Text>
           </Pressable>
           {onSyncLeetCode ? (
             <Pressable
@@ -265,7 +285,7 @@ export function HabitRow({
               style={[styles.actionChip, { backgroundColor: theme.cardMuted }]}
             >
               <Ionicons name="refresh" size={14} color={theme.primary} />
-              <Text style={{ color: theme.primary, fontWeight: '600', fontSize: 13 }}>Check LC</Text>
+              <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 13 }}>Check LC</Text>
             </Pressable>
           ) : null}
         </View>
@@ -276,10 +296,14 @@ export function HabitRow({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 16,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 14,
-    marginBottom: 10,
+    padding: 15,
+    marginBottom: 12,
+    elevation: 2,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
   },
   topRow: {
     flexDirection: 'row',
@@ -289,8 +313,8 @@ const styles = StyleSheet.create({
   checkTouch: {
     width: 48,
     height: 48,
-    borderRadius: 14,
-    borderWidth: 2,
+    borderRadius: 15,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -310,9 +334,19 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 999,
   },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 4,
+    borderRadius: 2,
+  },
   skipBtn: {
     minWidth: 48,
-    minHeight: 48,
+    minHeight: 44,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -322,21 +356,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginTop: 10,
+    marginTop: 12,
     paddingLeft: 60,
   },
   input: {
     flex: 1,
     minHeight: 44,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingHorizontal: 12,
     fontSize: 14,
   },
   actionChip: {
     minHeight: 44,
     paddingHorizontal: 14,
-    borderRadius: 10,
+    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
