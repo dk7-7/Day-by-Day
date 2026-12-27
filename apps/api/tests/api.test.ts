@@ -376,4 +376,150 @@ describe('Cadence Fastify API', () => {
     });
     expect(meAfter.statusCode).toBe(404);
   });
+
+  it('blocks duplicate habit names (409), restores removed habits, and merges /sync duplicates', async () => {
+    const { app, accessToken } = await setupTestApp();
+
+    // Create initial habit
+    const h1Res = await app.inject({
+      method: 'POST',
+      url: '/habits',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        id: 'h-orig',
+        name: 'Walking',
+        type: 'walking',
+        target: 6000,
+        unit: 'steps',
+        repeatDays: [0, 1, 2, 3, 4, 5, 6],
+        reminderTime: '08:00',
+        reminderEnabled: true,
+      },
+    });
+    expect(h1Res.statusCode).toBe(201);
+
+    // Duplicate create with different case and spaces -> 409
+    const dupCreateRes = await app.inject({
+      method: 'POST',
+      url: '/habits',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        name: '  walking  ',
+        type: 'walking',
+        target: 8000,
+        unit: 'steps',
+        repeatDays: [1, 2],
+        reminderTime: '09:00',
+        reminderEnabled: false,
+      },
+    });
+    expect(dupCreateRes.statusCode).toBe(409);
+
+    // Create second habit and try renaming it to "  WALKING " -> 409
+    const h2Res = await app.inject({
+      method: 'POST',
+      url: '/habits',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        id: 'h-two',
+        name: 'Reading',
+        type: 'custom',
+        target: 20,
+        unit: 'min',
+        repeatDays: [0, 1, 2, 3, 4, 5, 6],
+        reminderTime: '21:00',
+        reminderEnabled: true,
+      },
+    });
+    expect(h2Res.statusCode).toBe(201);
+
+    const dupRenameRes = await app.inject({
+      method: 'PATCH',
+      url: '/habits/h-two',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { name: '  WALKING ' },
+    });
+    expect(dupRenameRes.statusCode).toBe(409);
+
+    // Remove (archive) Reading, then re-add " reading " -> restores h-two
+    await app.inject({
+      method: 'PATCH',
+      url: '/habits/h-two',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { archived: true },
+    });
+    const restoreRes = await app.inject({
+      method: 'POST',
+      url: '/habits',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        name: ' reading ',
+        type: 'custom',
+        target: 30,
+        unit: 'min',
+        repeatDays: [0, 1, 2, 3, 4, 5, 6],
+        reminderTime: '21:00',
+        reminderEnabled: true,
+      },
+    });
+    expect(restoreRes.statusCode).toBe(200);
+    expect(restoreRes.json().habit.id).toBe('h-two');
+    expect(restoreRes.json().habit.archived).toBe(false);
+    expect(restoreRes.json().habit.target).toBe(30);
+
+    // Another device syncs a duplicate "  walking " habit with a different ID and logs
+    const mergeSyncRes = await app.inject({
+      method: 'POST',
+      url: '/sync',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        mutations: [
+          {
+            mutationId: 'mut-dup-hab',
+            entity: 'habit',
+            action: 'upsert',
+            clientUpdatedAt: '2026-12-27T10:00:00.000Z',
+            payload: {
+              id: 'h-other-device',
+              name: '  walking ',
+              type: 'walking',
+              target: 6000,
+              unit: 'steps',
+              repeatDays: [0, 1, 2, 3, 4, 5, 6],
+              reminderTime: '08:00',
+              reminderEnabled: true,
+              archived: false,
+              createdAt: '2026-12-27T09:00:00.000Z',
+              updatedAt: '2026-12-27T10:00:00.000Z',
+            },
+          },
+          {
+            mutationId: 'mut-dup-log',
+            entity: 'habit_log',
+            action: 'upsert',
+            clientUpdatedAt: '2026-12-27T10:05:00.000Z',
+            payload: {
+              id: 'h-other-device_2026-12-27',
+              habitId: 'h-other-device',
+              localDate: '2026-12-27',
+              value: 7500,
+              status: 'completed',
+              source: 'manual',
+              updatedAt: '2026-12-27T10:05:00.000Z',
+            },
+          },
+        ],
+      },
+    });
+    expect(mergeSyncRes.statusCode).toBe(200);
+    expect(mergeSyncRes.json().appliedIds).toEqual(['mut-dup-hab', 'mut-dup-log']);
+    const activeWalks = mergeSyncRes
+      .json()
+      .habits.filter((h: { name: string; archived: boolean }) => !h.archived && h.name === 'Walking');
+    expect(activeWalks).toHaveLength(1);
+    const mergedLog = mergeSyncRes
+      .json()
+      .logs.find((l: { habitId: string; localDate: string }) => l.habitId === 'h-orig' && l.localDate === '2026-12-27');
+    expect(mergedLog.value).toBe(7500);
+  });
 });

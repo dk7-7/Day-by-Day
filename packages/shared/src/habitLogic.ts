@@ -62,6 +62,28 @@ export function formatNumber(n: number): string {
   return Math.round(n).toLocaleString('en-US');
 }
 
+export function normalizeHabitName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function findDuplicateActiveHabit(
+  habits: Habit[],
+  name: string,
+  excludeHabitId?: string,
+): Habit | undefined {
+  const normalized = normalizeHabitName(name);
+  if (!normalized) return undefined;
+  return habits.find(
+    (h) => !h.archived && h.id !== excludeHabitId && normalizeHabitName(h.name) === normalized,
+  );
+}
+
+export function findArchivedHabitByName(habits: Habit[], name: string): Habit | undefined {
+  const normalized = normalizeHabitName(name);
+  if (!normalized) return undefined;
+  return habits.find((h) => h.archived && normalizeHabitName(h.name) === normalized);
+}
+
 export function makeLogId(habitId: string, localDate: string): string {
   return `${habitId}_${localDate}`;
 }

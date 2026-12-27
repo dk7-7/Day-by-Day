@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import {
+  findArchivedHabitByName,
+  findDuplicateActiveHabit,
   makeLogId,
   toDateKey,
   toLocalDateKeyInTimezone,
@@ -41,7 +43,8 @@ interface AppState {
   setSelectedDate: (dateKey: string) => void;
   clearUndo: () => void;
 
-  upsertHabit: (habit: Omit<Habit, 'userId'>) => Promise<void>;
+  upsertHabit: (habit: Omit<Habit, 'userId'>) => Promise<Habit>;
+  removeHabit: (habitId: string) => Promise<void>;
   toggleHabitComplete: (habit: Habit, dateKey: string) => Promise<void>;
   skipHabit: (habit: Habit, dateKey: string) => Promise<void>;
   logHabitProgress: (
@@ -158,7 +161,30 @@ export const useAppStore = create<AppState>((set, get) => {
 
     async upsertHabit(habitInput) {
       const userId = get().profile?.id || 'local';
-      const habit: Habit = { ...habitInput, userId };
+      const existingHabits = get().habits;
+
+      if (!habitInput.archived) {
+        const dup = findDuplicateActiveHabit(existingHabits, habitInput.name, habitInput.id);
+        if (dup) {
+          throw new Error('You already have this habit');
+        }
+      }
+
+      const archivedMatch =
+        !habitInput.archived
+          ? findArchivedHabitByName(existingHabits, habitInput.name)
+          : undefined;
+
+      const habit: Habit = archivedMatch && archivedMatch.id !== habitInput.id
+        ? {
+            ...habitInput,
+            id: archivedMatch.id,
+            userId,
+            archived: false,
+            createdAt: archivedMatch.createdAt,
+          }
+        : { ...habitInput, userId };
+
       await localDb.upsertHabit(habit);
       const nextHabits = (() => {
         const list = [...get().habits];
@@ -169,12 +195,55 @@ export const useAppStore = create<AppState>((set, get) => {
       })();
       set({ habits: nextHabits });
       void syncHabitReminders(nextHabits, get().profile);
+      const { userId: _uid, ...payload } = habit;
       await enqueueAndFlush({
         mutationId: makeMutationId(),
         entity: 'habit',
         action: 'upsert',
         clientUpdatedAt: habit.updatedAt,
-        payload: habitInput,
+        payload,
+      });
+      return habit;
+    },
+
+    async removeHabit(habitId) {
+      const existing = get().habits.find((h) => h.id === habitId);
+      if (!existing) return;
+
+      const now = new Date().toISOString();
+      const archivedHabit: Habit = { ...existing, archived: true, updatedAt: now };
+      await localDb.upsertHabit(archivedHabit);
+      const nextHabits = get().habits.map((h) => (h.id === habitId ? archivedHabit : h));
+      set({ habits: nextHabits });
+      void syncHabitReminders(nextHabits, get().profile);
+
+      scheduleUndo(`Removed ${existing.name}`, async () => {
+        const restored: Habit = {
+          ...existing,
+          archived: false,
+          updatedAt: new Date().toISOString(),
+        };
+        await localDb.upsertHabit(restored);
+        const restoredList = get().habits.map((h) => (h.id === habitId ? restored : h));
+        set({ habits: restoredList });
+        void syncHabitReminders(restoredList, get().profile);
+        const { userId: _uid, ...restoredPayload } = restored;
+        await enqueueAndFlush({
+          mutationId: makeMutationId(),
+          entity: 'habit',
+          action: 'upsert',
+          clientUpdatedAt: restored.updatedAt,
+          payload: restoredPayload,
+        });
+      });
+
+      const { userId: _uid, ...archivedPayload } = archivedHabit;
+      await enqueueAndFlush({
+        mutationId: makeMutationId(),
+        entity: 'habit',
+        action: 'upsert',
+        clientUpdatedAt: now,
+        payload: archivedPayload,
       });
     },
 

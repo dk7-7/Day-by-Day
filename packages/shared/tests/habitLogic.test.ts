@@ -7,9 +7,12 @@ import {
   computeHeatMap,
   computeOverallStreaks,
   computeWeeklyBars,
+  findArchivedHabitByName,
+  findDuplicateActiveHabit,
   formatLogsAsCsv,
   isTimeInQuietHours,
   makeLogId,
+  normalizeHabitName,
   parseBulkCourseTasks,
   rescheduleCourseTasks,
   toLocalDateKeyInTimezone,
@@ -245,5 +248,16 @@ describe('habitLogic', () => {
       { title: 'Two Pointers', estMinutes: 25, details: 'Practice 3 problems' },
       { title: 'Binary Search', estMinutes: 20, details: '' },
     ]);
+  });
+
+  it('normalizes habit names and detects active vs archived duplicates', () => {
+    expect(normalizeHabitName('  Morning   Walk  ')).toBe('morning walk');
+    const archivedHabit: Habit = { ...baseHabit, id: 'h2', name: 'Reading', archived: true };
+    const list = [baseHabit, archivedHabit];
+
+    expect(findDuplicateActiveHabit(list, '  walking ')?.id).toBe('h1');
+    expect(findDuplicateActiveHabit(list, '  walking ', 'h1')).toBeUndefined();
+    expect(findDuplicateActiveHabit(list, 'reading')).toBeUndefined();
+    expect(findArchivedHabitByName(list, '  READING  ')?.id).toBe('h2');
   });
 });

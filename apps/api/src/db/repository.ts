@@ -1,6 +1,9 @@
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import {
   addDays,
+  findArchivedHabitByName,
+  findDuplicateActiveHabit,
+  makeLogId,
   type Course,
   type CourseLevel,
   type CourseStatus,
@@ -776,11 +779,41 @@ export class PostgresRepository implements CadenceRepository {
     return empty;
   }
 
+  private async mergeHabitLogsInto(
+    userId: string,
+    sourceHabitId: string,
+    targetHabitId: string,
+  ): Promise<void> {
+    if (sourceHabitId === targetHabitId) return;
+    const allLogs = await this.listHabitLogs(userId);
+    const sourceLogs = allLogs.filter((l) => l.habitId === sourceHabitId);
+    const targetByDate = new Map(
+      allLogs.filter((l) => l.habitId === targetHabitId).map((l) => [l.localDate, l]),
+    );
+
+    for (const src of sourceLogs) {
+      const existing = targetByDate.get(src.localDate);
+      if (!existing || src.updatedAt > existing.updatedAt) {
+        await this.upsertHabitLog(userId, {
+          id: makeLogId(targetHabitId, src.localDate),
+          habitId: targetHabitId,
+          localDate: src.localDate,
+          value: src.value,
+          status: src.status,
+          source: src.source,
+          updatedAt: src.updatedAt,
+        });
+      }
+      await this.db.delete(habitLogs).where(eq(habitLogs.id, src.id));
+    }
+  }
+
   async applySyncBatch(userId: string, mutations: SyncMutation[], since?: string) {
     const appliedIds: string[] = [];
     const skippedIds: string[] = [];
     const serverNowIso = new Date().toISOString();
     const clampTs = (ts: string) => (ts > serverNowIso ? serverNowIso : ts);
+    const mergedHabitIds = new Map<string, string>();
 
     for (const m of mutations) {
       if (await this.hasProcessedMutation(m.mutationId)) {
@@ -794,23 +827,60 @@ export class PostgresRepository implements CadenceRepository {
           : effectiveClientTs >= existingUpdatedAt;
 
       if (m.entity === 'habit' && m.action === 'upsert') {
-        const existing = await this.getHabitById(userId, m.payload.id);
-        if (!existing || canOverwrite(existing.updatedAt)) {
+        const allHabits = await this.listHabits(userId, true);
+        const existingById = allHabits.find((h) => h.id === m.payload.id);
+        const dupActive = !m.payload.archived
+          ? findDuplicateActiveHabit(allHabits, m.payload.name, m.payload.id)
+          : undefined;
+        const archivedMatch = !m.payload.archived && !dupActive
+          ? findArchivedHabitByName(allHabits, m.payload.name)
+          : undefined;
+
+        if (dupActive) {
+          await this.mergeHabitLogsInto(userId, m.payload.id, dupActive.id);
+          mergedHabitIds.set(m.payload.id, dupActive.id);
+          if (existingById) {
+            await this.deleteHabit(userId, existingById.id);
+          } else {
+            await this.recordDeletion(userId, 'habit', m.payload.id);
+          }
+        } else if (archivedMatch && archivedMatch.id !== m.payload.id) {
+          await this.mergeHabitLogsInto(userId, m.payload.id, archivedMatch.id);
+          mergedHabitIds.set(m.payload.id, archivedMatch.id);
+          await this.upsertHabit(userId, {
+            ...m.payload,
+            id: archivedMatch.id,
+            archived: false,
+            createdAt: archivedMatch.createdAt,
+            updatedAt: serverNowIso,
+          });
+          if (existingById) {
+            await this.deleteHabit(userId, existingById.id);
+          } else {
+            await this.recordDeletion(userId, 'habit', m.payload.id);
+          }
+        } else if (!existingById || canOverwrite(existingById.updatedAt)) {
           await this.upsertHabit(userId, { ...m.payload, updatedAt: serverNowIso });
         }
       } else if (m.entity === 'habit_log') {
+        const targetHabitId = mergedHabitIds.get(m.payload.habitId) ?? m.payload.habitId;
+        const targetLogId = makeLogId(targetHabitId, m.payload.localDate);
         if (m.action === 'delete') {
-          await this.deleteHabitLog(userId, m.payload.id);
+          await this.deleteHabitLog(userId, targetLogId);
         } else if (m.action === 'upsert') {
-          await this.upsertHabitLog(userId, {
-            id: m.payload.id,
-            habitId: m.payload.habitId,
-            localDate: m.payload.localDate,
-            value: m.payload.value,
-            status: m.payload.status,
-            source: m.payload.source,
-            updatedAt: serverNowIso,
-          });
+          const logsForDate = await this.listHabitLogsForDate(userId, m.payload.localDate);
+          const existingLog = logsForDate.find((l) => l.habitId === targetHabitId);
+          if (!existingLog || canOverwrite(existingLog.updatedAt)) {
+            await this.upsertHabitLog(userId, {
+              id: targetLogId,
+              habitId: targetHabitId,
+              localDate: m.payload.localDate,
+              value: m.payload.value,
+              status: m.payload.status,
+              source: m.payload.source,
+              updatedAt: serverNowIso,
+            });
+          }
         }
       } else if (m.entity === 'course') {
         if (m.action === 'upsert') {

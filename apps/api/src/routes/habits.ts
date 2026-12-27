@@ -7,6 +7,8 @@ import {
   computeWeeklyBars,
   createHabitSchema,
   dateKeySchema,
+  findArchivedHabitByName,
+  findDuplicateActiveHabit,
   getCourseTasksDueOnDate,
   getHabitsDueOnDate,
   logsArrayToMap,
@@ -31,9 +33,17 @@ export function registerHabitRoutes(app: FastifyInstance, repo: CadenceRepositor
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.issues[0]?.message || 'Invalid habit' });
     }
+
+    const existingHabits = await repo.listHabits(userId, true);
+    const duplicate = findDuplicateActiveHabit(existingHabits, parsed.data.name);
+    if (duplicate) {
+      return reply.status(409).send({ error: 'You already have this habit' });
+    }
+
+    const archivedMatch = findArchivedHabitByName(existingHabits, parsed.data.name);
     const now = new Date().toISOString();
     const habit = await repo.upsertHabit(userId, {
-      id: parsed.data.id || crypto.randomUUID(),
+      id: archivedMatch?.id || parsed.data.id || crypto.randomUUID(),
       name: parsed.data.name,
       type: parsed.data.type,
       target: parsed.data.target,
@@ -42,10 +52,10 @@ export function registerHabitRoutes(app: FastifyInstance, repo: CadenceRepositor
       reminderTime: parsed.data.reminderTime,
       reminderEnabled: parsed.data.reminderEnabled,
       archived: false,
-      createdAt: now,
+      createdAt: archivedMatch?.createdAt || now,
       updatedAt: now,
     });
-    return reply.status(201).send({ habit });
+    return reply.status(archivedMatch ? 200 : 201).send({ habit, restored: Boolean(archivedMatch) });
   });
 
   app.patch('/habits/:id', async (req, reply) => {
@@ -59,6 +69,17 @@ export function registerHabitRoutes(app: FastifyInstance, repo: CadenceRepositor
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.issues[0]?.message || 'Invalid habit update' });
     }
+
+    const nextName = parsed.data.name ?? existing.name;
+    const nextArchived = parsed.data.archived ?? existing.archived;
+    if (!nextArchived) {
+      const allHabits = await repo.listHabits(userId, true);
+      const duplicate = findDuplicateActiveHabit(allHabits, nextName, id);
+      if (duplicate) {
+        return reply.status(409).send({ error: 'You already have this habit' });
+      }
+    }
+
     const habit = await repo.upsertHabit(userId, {
       ...existing,
       ...parsed.data,

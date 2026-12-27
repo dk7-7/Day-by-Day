@@ -235,4 +235,55 @@ describe('useAppStore offline-to-online sync & app flows', () => {
 
     expect(useAppStore.getState().logs.some((l) => l.id === 'h1_2026-12-27')).toBe(false);
   });
+
+  it('blocks duplicate active habits offline, supports remove + 5s undo, and restores archived habit with history', async () => {
+    await useAppStore.getState().hydrate();
+
+    // Duplicate name with extra spaces & different case is rejected offline
+    await expect(
+      useAppStore.getState().upsertHabit({
+        id: 'h-dup',
+        name: '  WALKING  ',
+        type: 'walking',
+        target: 7000,
+        unit: 'steps',
+        repeatDays: [0, 1, 2, 3, 4, 5, 6],
+        reminderTime: '08:00',
+        reminderEnabled: true,
+        archived: false,
+        createdAt: '2026-12-27T11:00:00.000Z',
+        updatedAt: '2026-12-27T11:00:00.000Z',
+      }),
+    ).rejects.toThrow('You already have this habit');
+
+    // Remove habit -> archives it and exposes 5s Undo
+    await useAppStore.getState().removeHabit('h1');
+    expect(useAppStore.getState().habits.find((h) => h.id === 'h1')?.archived).toBe(true);
+    expect(useAppStore.getState().undo?.label).toBe('Removed Walking');
+
+    // Undo restores it immediately
+    const removeUndo = useAppStore.getState().undo!;
+    useAppStore.getState().clearUndo();
+    await removeUndo.revert();
+    expect(useAppStore.getState().habits.find((h) => h.id === 'h1')?.archived).toBe(false);
+
+    // Remove again, then re-add "  walking " -> restores h1 with its existing id
+    await useAppStore.getState().removeHabit('h1');
+    const restored = await useAppStore.getState().upsertHabit({
+      id: 'h-new-id',
+      name: '  walking ',
+      type: 'walking',
+      target: 8000,
+      unit: 'steps',
+      repeatDays: [1, 2, 3],
+      reminderTime: '07:00',
+      reminderEnabled: false,
+      archived: false,
+      createdAt: '2026-12-27T12:00:00.000Z',
+      updatedAt: '2026-12-27T12:00:00.000Z',
+    });
+    expect(restored.id).toBe('h1');
+    expect(restored.archived).toBe(false);
+    expect(restored.target).toBe(8000);
+  });
 });

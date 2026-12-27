@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   DAY_LABELS,
+  findDuplicateActiveHabit,
   validateHabitInput,
   type HabitType,
 } from '@cadence/shared';
@@ -31,7 +32,7 @@ const TYPES: Array<{ type: HabitType; label: string; defaultUnit: string; defaul
 export default function HabitModalScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const router = useRouter();
-  const { habits, profile, upsertHabit } = useAppStore();
+  const { habits, profile, upsertHabit, removeHabit } = useAppStore();
   const theme = useAppTheme(profile?.theme);
 
   const existing = id ? habits.find((h) => h.id === id) : undefined;
@@ -45,14 +46,16 @@ export default function HabitModalScreen() {
   );
   const [reminderTime, setReminderTime] = useState(existing?.reminderTime ?? '08:00');
   const [reminderEnabled, setReminderEnabled] = useState(existing?.reminderEnabled ?? false);
+  const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const selectType = (t: (typeof TYPES)[number]) => {
     setType(t.type);
     if (!existing) {
-      if (!name.trim()) setName(t.label === 'Custom' ? '' : t.label);
+      setName(t.label === 'Custom' ? '' : t.label);
       setUnit(t.defaultUnit);
       setTarget(t.defaultTarget);
+      setError(null);
     }
   };
 
@@ -70,6 +73,8 @@ export default function HabitModalScreen() {
   };
 
   const handleSave = async () => {
+    if (isSaving) return;
+    setError(null);
     const numTarget = Number(target);
     const err = validateHabitInput({
       name,
@@ -83,35 +88,48 @@ export default function HabitModalScreen() {
       return;
     }
 
-    if (reminderEnabled) {
-      await requestNotificationPermission();
+    if (findDuplicateActiveHabit(habits, name, existing?.id)) {
+      setError('You already have this habit');
+      return;
     }
 
-    const now = new Date().toISOString();
-    await upsertHabit({
-      id: existing?.id ?? `hab_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      name: name.trim(),
-      type,
-      target: Math.round(numTarget),
-      unit: unit.trim(),
-      repeatDays,
-      reminderTime,
-      reminderEnabled,
-      archived: existing?.archived ?? false,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-    });
-    router.back();
+    setIsSaving(true);
+    try {
+      if (reminderEnabled) {
+        await requestNotificationPermission();
+      }
+
+      const now = new Date().toISOString();
+      await upsertHabit({
+        id: existing?.id ?? `hab_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: name.trim(),
+        type,
+        target: Math.round(numTarget),
+        unit: unit.trim(),
+        repeatDays,
+        reminderTime,
+        reminderEnabled,
+        archived: existing?.archived ?? false,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+      router.back();
+    } catch (errSave) {
+      setError(errSave instanceof Error ? errSave.message : 'Could not save habit');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleArchive = async () => {
-    if (!existing) return;
-    await upsertHabit({
-      ...existing,
-      archived: true,
-      updatedAt: new Date().toISOString(),
-    });
-    router.back();
+  const handleRemove = async () => {
+    if (!existing || isSaving) return;
+    setIsSaving(true);
+    try {
+      await removeHabit(existing.id);
+      router.back();
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -130,21 +148,37 @@ export default function HabitModalScreen() {
           <Text style={[styles.label, { color: theme.textMuted }]}>Type</Text>
           <View style={styles.chipWrap}>
             {TYPES.map((t) => {
+              const alreadyAdded =
+                !existing &&
+                t.type !== 'custom' &&
+                Boolean(findDuplicateActiveHabit(habits, t.label));
               const active = type === t.type;
               return (
                 <Pressable
                   key={t.type}
+                  disabled={alreadyAdded}
                   onPress={() => selectType(t)}
+                  accessibilityState={{ disabled: alreadyAdded, selected: active }}
                   style={[
                     styles.chip,
                     {
-                      backgroundColor: active ? theme.primary : theme.card,
-                      borderColor: active ? theme.primary : theme.border,
+                      backgroundColor: alreadyAdded
+                        ? theme.cardMuted
+                        : active
+                          ? theme.primary
+                          : theme.card,
+                      borderColor: active && !alreadyAdded ? theme.primary : theme.border,
+                      opacity: alreadyAdded ? 0.65 : 1,
                     },
                   ]}
                 >
-                  <Text style={{ color: active ? '#FFFFFF' : theme.text, fontWeight: '600' }}>
-                    {t.label}
+                  <Text
+                    style={{
+                      color: active && !alreadyAdded ? '#FFFFFF' : theme.text,
+                      fontWeight: '600',
+                    }}
+                  >
+                    {alreadyAdded ? `✓ ${t.label}` : t.label}
                   </Text>
                 </Pressable>
               );
@@ -154,7 +188,10 @@ export default function HabitModalScreen() {
           <Text style={[styles.label, { color: theme.textMuted }]}>Name</Text>
           <TextInput
             value={name}
-            onChangeText={setName}
+            onChangeText={(v) => {
+              setName(v);
+              if (error) setError(null);
+            }}
             placeholder="Habit name"
             placeholderTextColor={theme.textMuted}
             style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.card }]}
@@ -224,17 +261,25 @@ export default function HabitModalScreen() {
 
           <Pressable
             onPress={() => void handleSave()}
-            style={[styles.saveBtn, { backgroundColor: theme.primary }]}
+            disabled={isSaving}
+            accessibilityState={{ disabled: isSaving }}
+            style={[
+              styles.saveBtn,
+              { backgroundColor: theme.primary, opacity: isSaving ? 0.65 : 1 },
+            ]}
           >
-            <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '700' }}>Save habit</Text>
+            <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '700' }}>
+              {isSaving ? 'Saving...' : 'Save habit'}
+            </Text>
           </Pressable>
 
           {existing ? (
             <Pressable
-              onPress={() => void handleArchive()}
+              onPress={() => void handleRemove()}
+              disabled={isSaving}
               style={[styles.archiveBtn, { borderColor: theme.danger }]}
             >
-              <Text style={{ color: theme.danger, fontSize: 15, fontWeight: '600' }}>Archive habit</Text>
+              <Text style={{ color: theme.danger, fontSize: 15, fontWeight: '600' }}>Remove</Text>
             </Pressable>
           ) : null}
         </ScrollView>

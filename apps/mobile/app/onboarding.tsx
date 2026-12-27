@@ -12,7 +12,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import type { HabitType } from '@cadence/shared';
+import {
+  findDuplicateActiveHabit,
+  normalizeHabitName,
+  type HabitType,
+} from '@cadence/shared';
 import { api } from '../src/api/client';
 import { useAppStore } from '../src/store/useAppStore';
 import { useAppTheme } from '../src/theme';
@@ -35,9 +39,11 @@ const PRESETS: PresetHabit[] = [
 export default function OnboardingScreen() {
   const theme = useAppTheme('system');
   const router = useRouter();
-  const { authenticated, setSessionUser, upsertHabit, updateProfile } = useAppStore();
+  const { authenticated, habits, setSessionUser, upsertHabit, updateProfile } = useAppStore();
 
-  const [selected, setSelected] = useState<PresetHabit[]>([PRESETS[0], PRESETS[3]]);
+  const [selected, setSelected] = useState<PresetHabit[]>(() =>
+    [PRESETS[0], PRESETS[3]].filter((p) => !findDuplicateActiveHabit(habits, p.name)),
+  );
   const [customName, setCustomName] = useState('');
   const [customTarget, setCustomTarget] = useState('15');
   const [customUnit, setCustomUnit] = useState('minutes');
@@ -92,15 +98,29 @@ export default function OnboardingScreen() {
   };
 
   const handleFinish = async () => {
+    if (loading) return;
     setError(null);
+
+    const trimmedCustom = customName.trim();
+    if (trimmedCustom) {
+      const dupExisting = findDuplicateActiveHabit(habits, trimmedCustom);
+      const dupSelected = selected.some(
+        (s) => normalizeHabitName(s.name) === normalizeHabitName(trimmedCustom),
+      );
+      if (dupExisting || dupSelected) {
+        setError('You already have this habit');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const now = new Date().toISOString();
       const toCreate = [...selected];
-      if (customName.trim()) {
+      if (trimmedCustom) {
         toCreate.push({
           type: 'custom',
-          name: customName.trim(),
+          name: trimmedCustom,
           target: Math.max(1, Number(customTarget) || 15),
           unit: customUnit.trim() || 'minutes',
           reminderTime: '09:00',
@@ -108,6 +128,7 @@ export default function OnboardingScreen() {
       }
 
       for (const item of toCreate) {
+        if (findDuplicateActiveHabit(useAppStore.getState().habits, item.name)) continue;
         await upsertHabit({
           id: `hab_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           name: item.name,
@@ -189,23 +210,30 @@ export default function OnboardingScreen() {
               </Text>
               <View style={styles.chipWrap}>
                 {PRESETS.map((p) => {
-                  const active = selected.some((s) => s.type === p.type);
+                  const alreadyAdded = Boolean(findDuplicateActiveHabit(habits, p.name));
+                  const active = alreadyAdded || selected.some((s) => s.type === p.type);
                   return (
                     <Pressable
                       key={p.type}
+                      disabled={alreadyAdded}
                       onPress={() => togglePreset(p)}
                       accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
+                      accessibilityState={{ selected: active, disabled: alreadyAdded }}
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? theme.primary : theme.cardMuted,
-                          borderColor: active ? theme.primary : theme.border,
+                          backgroundColor: alreadyAdded
+                            ? theme.cardMuted
+                            : active
+                              ? theme.primary
+                              : theme.cardMuted,
+                          borderColor: active && !alreadyAdded ? theme.primary : theme.border,
+                          opacity: alreadyAdded ? 0.65 : 1,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? '#FFFFFF' : theme.text, fontWeight: '600' }}>
-                        {p.name} ({p.target} {p.unit})
+                      <Text style={{ color: active && !alreadyAdded ? '#FFFFFF' : theme.text, fontWeight: '600' }}>
+                        {alreadyAdded ? `✓ ${p.name}` : `${p.name} (${p.target} ${p.unit})`}
                       </Text>
                     </Pressable>
                   );
