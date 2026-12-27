@@ -18,7 +18,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://cadence-api-q03u.onrender.com",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1066955104463-ktkouge3go5alrun6dtl17agj5seb55n.apps.googleusercontent.com"
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1066955104463-ktkouge3go5alrun6dtl17agj5seb55n.apps.googleusercontent.com",
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },
     "production": {
@@ -27,7 +28,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://cadence-api-q03u.onrender.com",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1066955104463-ktkouge3go5alrun6dtl17agj5seb55n.apps.googleusercontent.com"
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1066955104463-ktkouge3go5alrun6dtl17agj5seb55n.apps.googleusercontent.com",
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     }
   }
