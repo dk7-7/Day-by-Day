@@ -113,6 +113,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('habit'),
     action: z.literal('upsert'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: z.object({
       id: z.string().min(1).max(80),
       name: z.string().trim().min(1).max(LIMITS.HABIT_NAME_MAX),
@@ -132,6 +133,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('habit_log'),
     action: z.literal('upsert'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: z.object({
       id: z.string().min(1).max(120),
       habitId: z.string().min(1).max(80),
@@ -147,6 +149,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('habit_log'),
     action: z.literal('delete'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: z.object({
       id: z.string().min(1).max(120),
       habitId: z.string().min(1).max(80),
@@ -158,6 +161,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('course'),
     action: z.literal('upsert'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: z.object({
       id: z.string().min(1).max(80),
       title: z.string().trim().min(1).max(LIMITS.COURSE_TITLE_MAX),
@@ -176,6 +180,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('course'),
     action: z.literal('patch'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: updateCourseSchema.extend({ id: z.string().min(1).max(80) }),
   }),
   z.object({
@@ -183,6 +188,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('course_task'),
     action: z.literal('upsert'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: syncCourseTaskPayloadSchema,
   }),
   z.object({
@@ -190,6 +196,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('course_task'),
     action: z.literal('patch'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: patchTaskSchema.extend({ id: z.string().min(1).max(80) }),
   }),
   z.object({
@@ -197,6 +204,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('course_task'),
     action: z.literal('delete'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: z.object({
       id: z.string().min(1).max(80),
       courseId: z.string().min(1).max(80),
@@ -207,6 +215,7 @@ export const syncMutationSchema = z.union([
     entity: z.literal('profile'),
     action: z.literal('patch'),
     clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
     payload: updateProfileSchema,
   }),
 ]);

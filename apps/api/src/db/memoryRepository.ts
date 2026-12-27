@@ -8,6 +8,7 @@ import {
   type HabitLog,
   type LeetCodeCheckResult,
   rescheduleCourseTasks,
+  type SyncDeletions,
   type SyncMutation,
   type UserProfile,
 } from '@cadence/shared';
@@ -23,6 +24,7 @@ export class InMemoryRepository implements CadenceRepository {
   private logs = new Map<string, HabitLog>();
   private courses = new Map<string, Course>();
   private processedMutations = new Set<string>();
+  private deletions: Array<{ userId: string; entity: string; recordId: string; deletedAt: string }> = [];
   private leetcodeCache = new Map<string, { payload: LeetCodeCheckResult; fetchedAt: string }>();
 
   async upsertUserByGoogleSub(input: UpsertGoogleUserInput): Promise<UserProfile> {
@@ -100,6 +102,13 @@ export class InMemoryRepository implements CadenceRepository {
     }
   }
 
+  async revokeRefreshTokenByHash(userId: string, tokenHash: string): Promise<void> {
+    const row = this.refreshTokens.get(tokenHash);
+    if (row && row.userId === userId) {
+      row.revokedAt = new Date();
+    }
+  }
+
   async revokeAllUserRefreshTokens(userId: string): Promise<void> {
     for (const row of this.refreshTokens.values()) {
       if (row.userId === userId) row.revokedAt = new Date();
@@ -123,10 +132,15 @@ export class InMemoryRepository implements CadenceRepository {
     return h && h.userId === userId ? h : null;
   }
 
+  private recordDeletion(userId: string, entity: string, recordId: string) {
+    this.deletions.push({ userId, entity, recordId, deletedAt: new Date().toISOString() });
+  }
+
   async deleteHabit(userId: string, habitId: string): Promise<boolean> {
     const h = this.habits.get(habitId);
     if (!h || h.userId !== userId) return false;
     this.habits.delete(habitId);
+    this.recordDeletion(userId, 'habit', habitId);
     return true;
   }
 
@@ -152,6 +166,7 @@ export class InMemoryRepository implements CadenceRepository {
     const l = this.logs.get(logId);
     if (!l || l.userId !== userId) return false;
     this.logs.delete(logId);
+    this.recordDeletion(userId, 'habit_log', logId);
     return true;
   }
 
@@ -203,6 +218,7 @@ export class InMemoryRepository implements CadenceRepository {
     const c = this.courses.get(courseId);
     if (!c || c.userId !== userId) return false;
     this.courses.delete(courseId);
+    this.recordDeletion(userId, 'course', courseId);
     return true;
   }
 
@@ -254,6 +270,7 @@ export class InMemoryRepository implements CadenceRepository {
     const found = await this.getTaskById(userId, taskId);
     if (!found) return false;
     found.course.tasks = found.course.tasks.filter((t) => t.id !== taskId);
+    this.recordDeletion(userId, 'course_task', taskId);
     return true;
   }
 
@@ -285,16 +302,24 @@ export class InMemoryRepository implements CadenceRepository {
   async applySyncBatch(userId: string, mutations: SyncMutation[], since?: string) {
     const appliedIds: string[] = [];
     const skippedIds: string[] = [];
+    const serverNowIso = new Date().toISOString();
+    const clampTs = (ts: string) => (ts > serverNowIso ? serverNowIso : ts);
 
     for (const m of mutations) {
       if (this.processedMutations.has(m.mutationId)) {
         skippedIds.push(m.mutationId);
         continue;
       }
+      const effectiveClientTs = clampTs(m.clientUpdatedAt);
+      const canOverwrite = (existingUpdatedAt: string) =>
+        m.baseUpdatedAt
+          ? m.baseUpdatedAt >= existingUpdatedAt
+          : effectiveClientTs >= existingUpdatedAt;
+
       if (m.entity === 'habit' && m.action === 'upsert') {
         const existing = await this.getHabitById(userId, m.payload.id);
-        if (!existing || m.clientUpdatedAt >= existing.updatedAt) {
-          await this.upsertHabit(userId, m.payload);
+        if (!existing || canOverwrite(existing.updatedAt)) {
+          await this.upsertHabit(userId, { ...m.payload, updatedAt: serverNowIso });
         }
       } else if (m.entity === 'habit_log') {
         if (m.action === 'delete') {
@@ -307,27 +332,31 @@ export class InMemoryRepository implements CadenceRepository {
             value: m.payload.value,
             status: m.payload.status,
             source: m.payload.source,
-            updatedAt: m.clientUpdatedAt,
+            updatedAt: serverNowIso,
           });
         }
       } else if (m.entity === 'course') {
         if (m.action === 'upsert') {
           const existing = await this.getCourseById(userId, m.payload.id);
-          if (!existing || m.clientUpdatedAt >= existing.updatedAt) {
-            await this.upsertCourse(userId, m.payload);
+          if (!existing || canOverwrite(existing.updatedAt)) {
+            await this.upsertCourse(userId, {
+              ...m.payload,
+              updatedAt: serverNowIso,
+              tasks: m.payload.tasks.map((t) => ({ ...t, updatedAt: serverNowIso })),
+            });
           }
         } else if (m.action === 'patch') {
           const existing = await this.getCourseById(userId, m.payload.id);
-          if (existing && m.clientUpdatedAt >= existing.updatedAt) {
+          if (existing && canOverwrite(existing.updatedAt)) {
             await this.updateCourse(userId, m.payload.id, m.payload);
           }
         }
       } else if (m.entity === 'course_task') {
         if (m.action === 'upsert') {
-          await this.upsertCourseTask(userId, m.payload);
+          await this.upsertCourseTask(userId, { ...m.payload, updatedAt: serverNowIso });
         } else if (m.action === 'patch') {
           const existing = await this.getTaskById(userId, m.payload.id);
-          if (existing && m.clientUpdatedAt >= existing.task.updatedAt) {
+          if (existing && canOverwrite(existing.task.updatedAt)) {
             await this.patchTask(userId, m.payload.id, m.payload);
           }
         } else if (m.action === 'delete') {
@@ -341,14 +370,26 @@ export class InMemoryRepository implements CadenceRepository {
       appliedIds.push(m.mutationId);
     }
 
+    const deletions: SyncDeletions = { habits: [], habitLogs: [], courses: [], courseTasks: [] };
+    if (since) {
+      for (const d of this.deletions) {
+        if (d.userId !== userId || d.deletedAt < since) continue;
+        if (d.entity === 'habit') deletions.habits.push(d.recordId);
+        else if (d.entity === 'habit_log') deletions.habitLogs.push(d.recordId);
+        else if (d.entity === 'course') deletions.courses.push(d.recordId);
+        else if (d.entity === 'course_task') deletions.courseTasks.push(d.recordId);
+      }
+    }
+
     return {
       appliedIds,
       skippedIds,
       habits: await this.listHabits(userId, true),
       logs: await this.listHabitLogs(userId, since),
       courses: await this.listCourses(userId),
+      deletions,
       profile: await this.getUserById(userId),
-      serverTime: new Date().toISOString(),
+      serverTime: serverNowIso,
     };
   }
 

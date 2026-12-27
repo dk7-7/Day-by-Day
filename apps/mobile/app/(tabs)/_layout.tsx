@@ -31,7 +31,7 @@ export default function TabsLayout() {
           options={{
             title: 'Today',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="checkmark-circle-outline" size={size} color={color} />
+              <Ionicons name="checkmark-circle-outline" size={size} color={typeof color === 'string' ? color : undefined} />
             ),
           }}
         />
@@ -40,7 +40,7 @@ export default function TabsLayout() {
           options={{
             title: 'Courses',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="book-outline" size={size} color={color} />
+              <Ionicons name="book-outline" size={size} color={typeof color === 'string' ? color : undefined} />
             ),
           }}
         />
@@ -49,7 +49,7 @@ export default function TabsLayout() {
           options={{
             title: 'Progress',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="stats-chart-outline" size={size} color={color} />
+              <Ionicons name="stats-chart-outline" size={size} color={typeof color === 'string' ? color : undefined} />
             ),
           }}
         />
@@ -58,7 +58,7 @@ export default function TabsLayout() {
           options={{
             title: 'Profile',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="person-outline" size={size} color={color} />
+              <Ionicons name="person-outline" size={size} color={typeof color === 'string' ? color : undefined} />
             ),
           }}
         />

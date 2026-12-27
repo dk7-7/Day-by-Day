@@ -28,6 +28,9 @@ const PUBLIC_PATHS = new Set(['/health', '/auth/google', '/auth/refresh']);
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const config = options.config ?? loadConfig();
+  if (config.nodeEnv === 'production' && config.allowDevAuthBypass) {
+    throw new Error('Refusing to start in production with ALLOW_DEV_AUTH_BYPASS=true.');
+  }
   const app = Fastify({
     logger: {
       level: config.nodeEnv === 'test' ? 'silent' : 'info',

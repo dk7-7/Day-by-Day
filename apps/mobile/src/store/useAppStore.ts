@@ -13,6 +13,7 @@ import {
 import { api, hasStoredSession } from '../api/client';
 import { localDb } from '../db/sqlite';
 import { syncHabitReminders } from '../services/notifications';
+import { refreshTodayHabitsWidget } from '../widgets/refreshWidget';
 
 export interface UndoState {
   id: string;
@@ -80,6 +81,7 @@ export const useAppStore = create<AppState>((set, get) => {
     await localDb.enqueueOutbox(mutation);
     const snapshot = await localDb.loadSnapshot();
     set({ outboxCount: snapshot.outbox.length });
+    refreshTodayHabitsWidget(get().habits, get().logs, get().profile?.timezone || 'UTC');
     void get().flushSync();
   };
 
@@ -398,6 +400,9 @@ export const useAppStore = create<AppState>((set, get) => {
         const processed = [...res.appliedIds, ...res.skippedIds];
         await localDb.removeOutboxIds(processed);
         await localDb.replaceHabitsAndLogs(res.habits, res.logs);
+        for (const deletedLogId of res.deletions?.habitLogs ?? []) {
+          await localDb.deleteHabitLog(deletedLogId);
+        }
         await localDb.replaceCourses(res.courses);
         if (res.profile) {
           await localDb.saveProfile(res.profile);
@@ -415,6 +420,11 @@ export const useAppStore = create<AppState>((set, get) => {
           syncError: null,
         });
         void syncHabitReminders(refreshed.habits, refreshed.profile);
+        refreshTodayHabitsWidget(
+          refreshed.habits,
+          refreshed.logs,
+          refreshed.profile?.timezone || 'UTC',
+        );
       } catch (err) {
         set({
           isSyncing: false,

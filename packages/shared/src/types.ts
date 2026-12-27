@@ -126,12 +126,20 @@ export interface CourseDraft {
   updatedAt: string;
 }
 
+export interface SyncDeletions {
+  habits: string[];
+  habitLogs: string[];
+  courses: string[];
+  courseTasks: string[];
+}
+
 export type SyncMutation =
   | {
       mutationId: string;
       entity: 'habit';
       action: 'upsert';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: Omit<Habit, 'userId'>;
     }
   | {
@@ -139,6 +147,7 @@ export type SyncMutation =
       entity: 'habit_log';
       action: 'upsert';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: Omit<HabitLog, 'userId'>;
     }
   | {
@@ -146,6 +155,7 @@ export type SyncMutation =
       entity: 'habit_log';
       action: 'delete';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: { id: string; habitId: string; localDate: string };
     }
   | {
@@ -153,6 +163,7 @@ export type SyncMutation =
       entity: 'course';
       action: 'upsert';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: Omit<Course, 'userId'>;
     }
   | {
@@ -160,6 +171,7 @@ export type SyncMutation =
       entity: 'course';
       action: 'patch';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: {
         id: string;
         title?: string;
@@ -175,6 +187,7 @@ export type SyncMutation =
       entity: 'course_task';
       action: 'upsert';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: CourseTask;
     }
   | {
@@ -182,6 +195,7 @@ export type SyncMutation =
       entity: 'course_task';
       action: 'patch';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: {
         id: string;
         doneAt?: string | null;
@@ -198,6 +212,7 @@ export type SyncMutation =
       entity: 'course_task';
       action: 'delete';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: { id: string; courseId: string };
     }
   | {
@@ -205,6 +220,7 @@ export type SyncMutation =
       entity: 'profile';
       action: 'patch';
       clientUpdatedAt: string;
+      baseUpdatedAt?: string;
       payload: Partial<
         Pick<
           UserProfile,

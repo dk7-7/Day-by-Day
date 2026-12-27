@@ -6,6 +6,7 @@ import type {
   Habit,
   HabitLog,
   LeetCodeCheckResult,
+  SyncDeletions,
   SyncMutation,
   UserProfile,
 } from '@cadence/shared';
@@ -104,7 +105,12 @@ export const api = {
 
   async logout() {
     try {
-      await apiFetch('/auth/logout', { method: 'POST', body: '{}' }, false);
+      const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
+      await apiFetch(
+        '/auth/logout',
+        { method: 'POST', body: JSON.stringify(refreshToken ? { refreshToken } : {}) },
+        false,
+      );
     } finally {
       await clearTokens();
     }
@@ -143,6 +149,7 @@ export const api = {
       habits: Habit[];
       logs: HabitLog[];
       courses: Course[];
+      deletions: SyncDeletions;
       profile: UserProfile | null;
       serverTime: string;
     }>('/sync', {

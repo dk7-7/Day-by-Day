@@ -536,3 +536,54 @@ export function formatTimerSeconds(totalSeconds: number): string {
   const secs = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+export interface ParsedBulkTask {
+  title: string;
+  estMinutes: number;
+  details: string;
+}
+
+/**
+ * Parses multiline pasted text into course to-dos.
+ * Supports formats like:
+ * - "Arrays & Hashing - 30m"
+ * - "1. Two Pointers (25 min) | Practice 3 problems"
+ * - "* Binary Search"
+ */
+export function parseBulkCourseTasks(rawText: string, defaultMinutes: number = 20): ParsedBulkTask[] {
+  const safeDefault = Math.max(1, Math.min(LIMITS.MAX_MINUTES_PER_DAY, Math.round(defaultMinutes)));
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const results: ParsedBulkTask[] = [];
+  for (const rawLine of lines) {
+    // Strip leading bullets or numbering ("- ", "* ", "• ", "1. ", "1) ")
+    let line = rawLine.replace(/^(?:[-*•]+|\d+[.)])\s+/, '').trim();
+    if (!line) continue;
+
+    let details = '';
+    const pipeIdx = line.indexOf('|');
+    if (pipeIdx !== -1) {
+      details = line.slice(pipeIdx + 1).trim().slice(0, LIMITS.TASK_DETAILS_MAX);
+      line = line.slice(0, pipeIdx).trim();
+    }
+
+    let estMinutes = safeDefault;
+    // Match trailing duration like "- 30m", "(25 min)", "45 mins", "20m"
+    const durMatch = line.match(/(?:[-–—]\s*|\(\s*)?(\d{1,3})\s*(?:min(?:ute)?s?|m)\)?$/i);
+    if (durMatch) {
+      const parsedMins = Number(durMatch[1]);
+      if (Number.isFinite(parsedMins) && parsedMins >= 1 && parsedMins <= LIMITS.MAX_MINUTES_PER_DAY) {
+        estMinutes = parsedMins;
+      }
+      line = line.slice(0, durMatch.index).replace(/[-–—\s]+$/, '').trim();
+    }
+
+    const title = line.slice(0, LIMITS.TASK_TITLE_MAX).trim();
+    if (!title) continue;
+    results.push({ title, estMinutes, details });
+  }
+  return results;
+}

@@ -1,0 +1,238 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Course, Habit, HabitLog, SyncMutation, UserProfile } from '@cadence/shared';
+
+const memoryState = {
+  profile: null as UserProfile | null,
+  habits: [] as Habit[],
+  logs: [] as HabitLog[],
+  courses: [] as Course[],
+  outbox: [] as SyncMutation[],
+  lastSyncAt: null as string | null,
+};
+
+let serverOnline = false;
+const serverCalls: SyncMutation[] = [];
+
+vi.mock('expo-secure-store', () => ({
+  getItemAsync: vi.fn(async () => 'mock-refresh-token'),
+  setItemAsync: vi.fn(async () => {}),
+  deleteItemAsync: vi.fn(async () => {}),
+}));
+
+vi.mock('expo-notifications', () => ({
+  setNotificationHandler: vi.fn(),
+  getPermissionsAsync: vi.fn(async () => ({ granted: false })),
+  requestPermissionsAsync: vi.fn(async () => ({ granted: true })),
+  cancelAllScheduledNotificationsAsync: vi.fn(async () => {}),
+  scheduleNotificationAsync: vi.fn(async () => ''),
+  SchedulableTriggerInputTypes: { CALENDAR: 'calendar' },
+}));
+
+vi.mock('react-native-android-widget', () => ({
+  requestWidgetUpdate: vi.fn(async () => {}),
+  FlexWidget: 'FlexWidget',
+  TextWidget: 'TextWidget',
+}));
+
+vi.mock('../src/db/sqlite', () => ({
+  localDb: {
+    loadSnapshot: vi.fn(async () => ({
+      profile: memoryState.profile,
+      habits: [...memoryState.habits],
+      logs: [...memoryState.logs],
+      courses: [...memoryState.courses],
+      outbox: [...memoryState.outbox],
+      lastSyncAt: memoryState.lastSyncAt,
+    })),
+    saveProfile: vi.fn(async (p: UserProfile | null) => {
+      memoryState.profile = p;
+    }),
+    saveLastSyncAt: vi.fn(async (iso: string) => {
+      memoryState.lastSyncAt = iso;
+    }),
+    upsertHabit: vi.fn(async (h: Habit) => {
+      memoryState.habits = [...memoryState.habits.filter((x) => x.id !== h.id), h];
+    }),
+    upsertHabitLog: vi.fn(async (l: HabitLog) => {
+      memoryState.logs = [...memoryState.logs.filter((x) => x.id !== l.id), l];
+    }),
+    deleteHabitLog: vi.fn(async (id: string) => {
+      memoryState.logs = memoryState.logs.filter((x) => x.id !== id);
+    }),
+    upsertCourse: vi.fn(async (c: Course) => {
+      memoryState.courses = [...memoryState.courses.filter((x) => x.id !== c.id), c];
+    }),
+    replaceCourses: vi.fn(async (cs: Course[]) => {
+      memoryState.courses = cs;
+    }),
+    replaceHabitsAndLogs: vi.fn(async (hs: Habit[], ls: HabitLog[]) => {
+      memoryState.habits = hs;
+      const map = new Map(memoryState.logs.map((l) => [l.id, l]));
+      for (const l of ls) map.set(l.id, l);
+      memoryState.logs = Array.from(map.values());
+    }),
+    enqueueOutbox: vi.fn(async (m: SyncMutation) => {
+      memoryState.outbox.push(m);
+    }),
+    removeOutboxIds: vi.fn(async (ids: string[]) => {
+      const set = new Set(ids);
+      memoryState.outbox = memoryState.outbox.filter((m) => !set.has(m.mutationId));
+    }),
+    updateCourseTask: vi.fn(async (taskId: string, patch: Partial<Course['tasks'][number]>) => {
+      memoryState.courses = memoryState.courses.map((c) => ({
+        ...c,
+        tasks: c.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)),
+      }));
+    }),
+    clearAll: vi.fn(async () => {
+      memoryState.profile = null;
+      memoryState.habits = [];
+      memoryState.logs = [];
+      memoryState.courses = [];
+      memoryState.outbox = [];
+      memoryState.lastSyncAt = null;
+    }),
+  },
+}));
+
+vi.mock('../src/api/client', () => ({
+  hasStoredSession: vi.fn(async () => true),
+  api: {
+    logout: vi.fn(async () => {}),
+    sync: vi.fn(async (mutations: SyncMutation[]) => {
+      if (!serverOnline) throw new Error('Network request failed');
+      serverCalls.push(...mutations);
+      return {
+        appliedIds: mutations.map((m) => m.mutationId),
+        skippedIds: [],
+        habits: memoryState.habits,
+        logs: memoryState.logs,
+        courses: memoryState.courses,
+        deletions: { habits: [], habitLogs: ['stale-deleted-log'], courses: [], courseTasks: [] },
+        profile: memoryState.profile,
+        serverTime: '2026-12-27T12:00:00.000Z',
+      };
+    }),
+  },
+}));
+
+import { useAppStore } from '../src/store/useAppStore';
+
+describe('useAppStore offline-to-online sync & app flows', () => {
+  beforeEach(() => {
+    serverOnline = false;
+    serverCalls.length = 0;
+    memoryState.profile = {
+      id: 'u1',
+      email: 'alice@example.com',
+      displayName: 'Alice',
+      timezone: 'Asia/Kolkata',
+      leetcodeUsername: '',
+      dailyStudyBudgetMinutes: 60,
+      remindersEnabled: true,
+      quietHoursEnabled: true,
+      quietHoursStart: '22:00',
+      quietHoursEnd: '07:00',
+      theme: 'system',
+      textScale: 'standard',
+      onboardingCompleted: true,
+      createdAt: '2026-12-27T00:00:00.000Z',
+      updatedAt: '2026-12-27T00:00:00.000Z',
+    };
+    memoryState.habits = [
+      {
+        id: 'h1',
+        userId: 'u1',
+        name: 'Walking',
+        type: 'walking',
+        target: 6000,
+        unit: 'steps',
+        repeatDays: [0, 1, 2, 3, 4, 5, 6],
+        reminderTime: '08:00',
+        reminderEnabled: true,
+        archived: false,
+        createdAt: '2026-12-27T00:00:00.000Z',
+        updatedAt: '2026-12-27T00:00:00.000Z',
+      },
+    ];
+    memoryState.logs = [
+      {
+        id: 'stale-deleted-log',
+        userId: 'u1',
+        habitId: 'h1',
+        localDate: '2026-12-25',
+        value: 6000,
+        status: 'completed',
+        source: 'manual',
+        updatedAt: '2026-12-25T10:00:00.000Z',
+      },
+    ];
+    memoryState.courses = [];
+    memoryState.outbox = [];
+  });
+
+  it('queues habit tick and manual course creation offline, then flushes on reconnect and applies deletions', async () => {
+    await useAppStore.getState().hydrate();
+    expect(useAppStore.getState().habits).toHaveLength(1);
+
+    // Offline habit tick
+    await useAppStore.getState().toggleHabitComplete(memoryState.habits[0], '2026-12-27');
+    expect(useAppStore.getState().logs.some((l) => l.id === 'h1_2026-12-27')).toBe(true);
+    expect(useAppStore.getState().undo?.label).toBe('Completed Walking');
+
+    // Offline manual course creation
+    await useAppStore.getState().saveCourse({
+      id: 'c1',
+      title: 'DSA Prep',
+      days: 3,
+      minutesPerDay: 30,
+      level: 'intermediate',
+      startDate: '2026-12-27',
+      status: 'active',
+      createdAt: '2026-12-27T10:00:00.000Z',
+      updatedAt: '2026-12-27T10:00:00.000Z',
+      tasks: [
+        {
+          id: 't1',
+          courseId: 'c1',
+          dayNumber: 1,
+          weekNumber: 1,
+          orderIndex: 0,
+          dueDate: '2026-12-27',
+          title: 'Arrays',
+          details: '',
+          estMinutes: 30,
+          kind: 'learn',
+          doneAt: null,
+          updatedAt: '2026-12-27T10:00:00.000Z',
+        },
+      ],
+    });
+
+    // Wait a tick for failed background flush while offline
+    await new Promise((r) => setTimeout(r, 10));
+    expect(useAppStore.getState().outboxCount).toBe(2);
+
+    // Come back online and flushSync
+    serverOnline = true;
+    await useAppStore.getState().flushSync();
+
+    expect(useAppStore.getState().outboxCount).toBe(0);
+    expect(serverCalls).toHaveLength(2);
+    // Server deletion tombstone removed stale-deleted-log from local SQLite & store
+    expect(useAppStore.getState().logs.some((l) => l.id === 'stale-deleted-log')).toBe(false);
+  });
+
+  it('reverts a habit completion cleanly when undo is triggered within 5 seconds', async () => {
+    await useAppStore.getState().hydrate();
+    await useAppStore.getState().toggleHabitComplete(memoryState.habits[0], '2026-12-27');
+    expect(useAppStore.getState().logs.some((l) => l.id === 'h1_2026-12-27')).toBe(true);
+
+    const undo = useAppStore.getState().undo;
+    expect(undo).toBeTruthy();
+    useAppStore.getState().clearUndo();
+    await undo!.revert();
+
+    expect(useAppStore.getState().logs.some((l) => l.id === 'h1_2026-12-27')).toBe(false);
+  });
+});

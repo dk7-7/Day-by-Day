@@ -46,8 +46,27 @@ async function setupTestApp() {
 }
 
 describe('Cadence Fastify API', () => {
-  it('handles Google auth, refresh rotation, and /me', async () => {
-    const { app, accessToken, refreshToken } = await setupTestApp();
+  it('refuses to start in production when ALLOW_DEV_AUTH_BYPASS=true', async () => {
+    const repo = new InMemoryRepository();
+    const config = loadConfig({
+      nodeEnv: 'production',
+      allowDevAuthBypass: true,
+    });
+    await expect(buildApp({ config, repo, enableRateLimit: false })).rejects.toThrow(
+      /ALLOW_DEV_AUTH_BYPASS=true/,
+    );
+  });
+
+  it('handles Google auth, refresh rotation, and single-device logout', async () => {
+    const { app, accessToken, refreshToken: deviceARefresh } = await setupTestApp();
+
+    // Sign in on Device B with the same Google user
+    const deviceBAuth = await app.inject({
+      method: 'POST',
+      url: '/auth/google',
+      payload: { idToken: 'alice-token-1234', timezone: 'Asia/Kolkata' },
+    });
+    const deviceBRefresh = deviceBAuth.json().refreshToken as string;
 
     const meRes = await app.inject({
       method: 'GET',
@@ -57,96 +76,183 @@ describe('Cadence Fastify API', () => {
     expect(meRes.statusCode).toBe(200);
     expect(meRes.json().user.timezone).toBe('Asia/Kolkata');
 
-    const refreshRes = await app.inject({
+    // Device A logs out -> only Device A's refresh token is revoked
+    const logoutRes = await app.inject({
+      method: 'POST',
+      url: '/auth/logout',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { refreshToken: deviceARefresh },
+    });
+    expect(logoutRes.statusCode).toBe(200);
+
+    const deviceARefreshAttempt = await app.inject({
       method: 'POST',
       url: '/auth/refresh',
-      payload: { refreshToken },
+      payload: { refreshToken: deviceARefresh },
     });
-    expect(refreshRes.statusCode).toBe(200);
-    expect(refreshRes.json().accessToken).toBeTruthy();
+    expect(deviceARefreshAttempt.statusCode).toBe(401);
 
+    // Device B's refresh token still works!
+    const deviceBRefreshAttempt = await app.inject({
+      method: 'POST',
+      url: '/auth/refresh',
+      payload: { refreshToken: deviceBRefresh },
+    });
+    expect(deviceBRefreshAttempt.statusCode).toBe(200);
+    const rotatedB = deviceBRefreshAttempt.json().refreshToken as string;
+
+    // Replay of old Device B refresh token is rejected
     const replayRes = await app.inject({
       method: 'POST',
       url: '/auth/refresh',
-      payload: { refreshToken },
+      payload: { refreshToken: deviceBRefresh },
     });
     expect(replayRes.statusCode).toBe(401);
+    expect(rotatedB).toBeTruthy();
   });
 
-  it('creates habits, applies idempotent offline sync, and computes /today & /stats', async () => {
+  it('handles offline-to-online sync, clock-skew clamping, and delete tombstones', async () => {
     const { app, accessToken } = await setupTestApp();
 
-    const createHabitRes = await app.inject({
+    // Device A creates a habit with a skewed future clock (2099-01-01)
+    const syncFutureRes = await app.inject({
       method: 'POST',
-      url: '/habits',
+      url: '/sync',
       headers: { authorization: `Bearer ${accessToken}` },
       payload: {
-        id: 'h-walk',
-        name: 'Walking',
-        type: 'walking',
-        target: 6000,
-        unit: 'steps',
-        repeatDays: [0, 1, 2, 3, 4, 5, 6],
-        reminderTime: '08:00',
-        reminderEnabled: true,
+        mutations: [
+          {
+            mutationId: 'mut-future-habit',
+            entity: 'habit',
+            action: 'upsert',
+            clientUpdatedAt: '2099-01-01T00:00:00.000Z',
+            payload: {
+              id: 'h-walk',
+              name: 'Walking',
+              type: 'walking',
+              target: 6000,
+              unit: 'steps',
+              repeatDays: [0, 1, 2, 3, 4, 5, 6],
+              reminderTime: '08:00',
+              reminderEnabled: true,
+              archived: false,
+              createdAt: '2026-12-27T00:00:00.000Z',
+              updatedAt: '2099-01-01T00:00:00.000Z',
+            },
+          },
+        ],
       },
     });
-    expect(createHabitRes.statusCode).toBe(201);
+    expect(syncFutureRes.statusCode).toBe(200);
+    const serverTime1 = syncFutureRes.json().serverTime as string;
+    // Server clamped updatedAt to serverNowIso (not 2099!)
+    expect(syncFutureRes.json().habits[0].updatedAt <= serverTime1).toBe(true);
 
-    const syncPayload = {
-      mutations: [
-        {
-          mutationId: 'mut-1',
-          entity: 'habit_log',
-          action: 'upsert',
-          clientUpdatedAt: '2026-12-27T09:00:00.000Z',
-          payload: {
-            id: 'h-walk_2026-12-27',
-            habitId: 'h-walk',
-            localDate: '2026-12-27',
-            value: 6200,
-            status: 'completed',
-            source: 'health_connect',
-            updatedAt: '2026-12-27T09:00:00.000Z',
+    // Device B can now update the habit without being blocked by the 2099 clock
+    const syncNormalUpdate = await app.inject({
+      method: 'POST',
+      url: '/sync',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        since: serverTime1,
+        mutations: [
+          {
+            mutationId: 'mut-update-habit',
+            entity: 'habit',
+            action: 'upsert',
+            clientUpdatedAt: new Date(Date.now() + 5000).toISOString(),
+            baseUpdatedAt: syncFutureRes.json().habits[0].updatedAt,
+            payload: {
+              id: 'h-walk',
+              name: 'Brisk Walking',
+              type: 'walking',
+              target: 7000,
+              unit: 'steps',
+              repeatDays: [0, 1, 2, 3, 4, 5, 6],
+              reminderTime: '08:00',
+              reminderEnabled: true,
+              archived: false,
+              createdAt: '2026-12-27T00:00:00.000Z',
+              updatedAt: new Date().toISOString(),
+            },
           },
-        },
-      ],
+        ],
+      },
+    });
+    expect(syncNormalUpdate.statusCode).toBe(200);
+    expect(syncNormalUpdate.json().habits[0].name).toBe('Brisk Walking');
+
+    // Sync a habit_log, then delete it and verify delete tombstone is returned on delta pull
+    const logMut = {
+      mutationId: 'mut-log-1',
+      entity: 'habit_log',
+      action: 'upsert',
+      clientUpdatedAt: '2026-12-27T09:00:00.000Z',
+      payload: {
+        id: 'h-walk_2026-12-27',
+        habitId: 'h-walk',
+        localDate: '2026-12-27',
+        value: 7000,
+        status: 'completed',
+        source: 'health_connect',
+        updatedAt: '2026-12-27T09:00:00.000Z',
+      },
     };
-
-    const sync1 = await app.inject({
+    const syncLog = await app.inject({
       method: 'POST',
       url: '/sync',
       headers: { authorization: `Bearer ${accessToken}` },
-      payload: syncPayload,
+      payload: { mutations: [logMut] },
     });
-    expect(sync1.statusCode).toBe(200);
-    expect(sync1.json().appliedIds).toEqual(['mut-1']);
+    const beforeDeleteTime = syncLog.json().serverTime as string;
 
-    const sync2 = await app.inject({
+    const delSync = await app.inject({
       method: 'POST',
       url: '/sync',
       headers: { authorization: `Bearer ${accessToken}` },
-      payload: syncPayload,
+      payload: {
+        since: beforeDeleteTime,
+        mutations: [
+          {
+            mutationId: 'mut-log-del-1',
+            entity: 'habit_log',
+            action: 'delete',
+            clientUpdatedAt: new Date().toISOString(),
+            payload: {
+              id: 'h-walk_2026-12-27',
+              habitId: 'h-walk',
+              localDate: '2026-12-27',
+            },
+          },
+        ],
+      },
     });
-    expect(sync2.statusCode).toBe(200);
-    expect(sync2.json().skippedIds).toEqual(['mut-1']);
+    expect(delSync.statusCode).toBe(200);
+    expect(delSync.json().deletions.habitLogs).toContain('h-walk_2026-12-27');
 
-    const todayRes = await app.inject({
-      method: 'GET',
-      url: '/today?date=2026-12-27',
+    // Repeating same mutation is skipped idempotently
+    const replayDel = await app.inject({
+      method: 'POST',
+      url: '/sync',
       headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        since: beforeDeleteTime,
+        mutations: [
+          {
+            mutationId: 'mut-log-del-1',
+            entity: 'habit_log',
+            action: 'delete',
+            clientUpdatedAt: new Date().toISOString(),
+            payload: {
+              id: 'h-walk_2026-12-27',
+              habitId: 'h-walk',
+              localDate: '2026-12-27',
+            },
+          },
+        ],
+      },
     });
-    expect(todayRes.statusCode).toBe(200);
-    expect(todayRes.json().progress.completed).toBe(1);
-    expect(todayRes.json().progress.percent).toBe(100);
-
-    const statsRes = await app.inject({
-      method: 'GET',
-      url: '/stats',
-      headers: { authorization: `Bearer ${accessToken}` },
-    });
-    expect(statsRes.statusCode).toBe(200);
-    expect(statsRes.json().weeklyBars).toHaveLength(7);
+    expect(replayDel.json().skippedIds).toEqual(['mut-log-del-1']);
   });
 
   it('creates manual courses, adds/edits tasks, syncs course mutations, and reschedules overdue tasks', async () => {

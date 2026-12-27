@@ -9,6 +9,7 @@ import {
   type HabitLog,
   type LeetCodeCheckResult,
   rescheduleCourseTasks,
+  type SyncDeletions,
   type SyncMutation,
   type UserProfile,
 } from '@cadence/shared';
@@ -20,6 +21,7 @@ import {
   habits,
   leetcodeCache,
   refreshTokens,
+  syncDeletions,
   syncMutations,
   users,
 } from './schema.js';
@@ -40,6 +42,7 @@ export interface CadenceRepository {
   saveRefreshToken(id: string, userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
   findValidRefreshToken(tokenHash: string): Promise<{ id: string; userId: string } | null>;
   revokeRefreshToken(id: string): Promise<void>;
+  revokeRefreshTokenByHash(userId: string, tokenHash: string): Promise<void>;
   revokeAllUserRefreshTokens(userId: string): Promise<void>;
 
   listHabits(userId: string, includeArchived?: boolean): Promise<Habit[]>;
@@ -105,6 +108,7 @@ export interface CadenceRepository {
     habits: Habit[];
     logs: HabitLog[];
     courses: Course[];
+    deletions: SyncDeletions;
     profile: UserProfile | null;
     serverTime: string;
   }>;
@@ -276,6 +280,13 @@ export class PostgresRepository implements CadenceRepository {
       .where(eq(refreshTokens.id, id));
   }
 
+  async revokeRefreshTokenByHash(userId: string, tokenHash: string): Promise<void> {
+    await this.db
+      .update(refreshTokens)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(refreshTokens.userId, userId), eq(refreshTokens.tokenHash, tokenHash)));
+  }
+
   async revokeAllUserRefreshTokens(userId: string): Promise<void> {
     await this.db
       .update(refreshTokens)
@@ -338,12 +349,26 @@ export class PostgresRepository implements CadenceRepository {
     return rows[0] ? mapHabit(rows[0]) : null;
   }
 
+  private async recordDeletion(userId: string, entity: string, recordId: string): Promise<void> {
+    await this.db.insert(syncDeletions).values({
+      id: crypto.randomUUID(),
+      userId,
+      entity,
+      recordId,
+      deletedAt: new Date(),
+    });
+  }
+
   async deleteHabit(userId: string, habitId: string): Promise<boolean> {
     const res = await this.db
       .delete(habits)
       .where(and(eq(habits.id, habitId), eq(habits.userId, userId)))
       .returning({ id: habits.id });
-    return res.length > 0;
+    if (res.length > 0) {
+      await this.recordDeletion(userId, 'habit', habitId);
+      return true;
+    }
+    return false;
   }
 
   async listHabitLogs(userId: string, since?: string): Promise<HabitLog[]> {
@@ -396,7 +421,11 @@ export class PostgresRepository implements CadenceRepository {
       .delete(habitLogs)
       .where(and(eq(habitLogs.id, logId), eq(habitLogs.userId, userId)))
       .returning({ id: habitLogs.id });
-    return res.length > 0;
+    if (res.length > 0) {
+      await this.recordDeletion(userId, 'habit_log', logId);
+      return true;
+    }
+    return false;
   }
 
   async listCourses(userId: string): Promise<Course[]> {
@@ -572,7 +601,11 @@ export class PostgresRepository implements CadenceRepository {
       .delete(courses)
       .where(and(eq(courses.id, courseId), eq(courses.userId, userId)))
       .returning({ id: courses.id });
-    return res.length > 0;
+    if (res.length > 0) {
+      await this.recordDeletion(userId, 'course', courseId);
+      return true;
+    }
+    return false;
   }
 
   async upsertCourseTask(userId: string, task: CourseTask): Promise<CourseTask | null> {
@@ -680,7 +713,11 @@ export class PostgresRepository implements CadenceRepository {
       .delete(courseTasks)
       .where(eq(courseTasks.id, taskId))
       .returning({ id: courseTasks.id });
-    return res.length > 0;
+    if (res.length > 0) {
+      await this.recordDeletion(userId, 'course_task', taskId);
+      return true;
+    }
+    return false;
   }
 
   async rescheduleCourse(
@@ -723,20 +760,43 @@ export class PostgresRepository implements CadenceRepository {
       .onConflictDoNothing();
   }
 
+  private async listDeletionsSince(userId: string, since?: string): Promise<SyncDeletions> {
+    const empty: SyncDeletions = { habits: [], habitLogs: [], courses: [], courseTasks: [] };
+    if (!since) return empty;
+    const rows = await this.db
+      .select()
+      .from(syncDeletions)
+      .where(and(eq(syncDeletions.userId, userId), gte(syncDeletions.deletedAt, new Date(since))));
+    for (const r of rows) {
+      if (r.entity === 'habit') empty.habits.push(r.recordId);
+      else if (r.entity === 'habit_log') empty.habitLogs.push(r.recordId);
+      else if (r.entity === 'course') empty.courses.push(r.recordId);
+      else if (r.entity === 'course_task') empty.courseTasks.push(r.recordId);
+    }
+    return empty;
+  }
+
   async applySyncBatch(userId: string, mutations: SyncMutation[], since?: string) {
     const appliedIds: string[] = [];
     const skippedIds: string[] = [];
+    const serverNowIso = new Date().toISOString();
+    const clampTs = (ts: string) => (ts > serverNowIso ? serverNowIso : ts);
 
     for (const m of mutations) {
       if (await this.hasProcessedMutation(m.mutationId)) {
         skippedIds.push(m.mutationId);
         continue;
       }
+      const effectiveClientTs = clampTs(m.clientUpdatedAt);
+      const canOverwrite = (existingUpdatedAt: string) =>
+        m.baseUpdatedAt
+          ? m.baseUpdatedAt >= existingUpdatedAt
+          : effectiveClientTs >= existingUpdatedAt;
 
       if (m.entity === 'habit' && m.action === 'upsert') {
         const existing = await this.getHabitById(userId, m.payload.id);
-        if (!existing || m.clientUpdatedAt >= existing.updatedAt) {
-          await this.upsertHabit(userId, m.payload);
+        if (!existing || canOverwrite(existing.updatedAt)) {
+          await this.upsertHabit(userId, { ...m.payload, updatedAt: serverNowIso });
         }
       } else if (m.entity === 'habit_log') {
         if (m.action === 'delete') {
@@ -749,27 +809,31 @@ export class PostgresRepository implements CadenceRepository {
             value: m.payload.value,
             status: m.payload.status,
             source: m.payload.source,
-            updatedAt: m.clientUpdatedAt,
+            updatedAt: serverNowIso,
           });
         }
       } else if (m.entity === 'course') {
         if (m.action === 'upsert') {
           const existing = await this.getCourseById(userId, m.payload.id);
-          if (!existing || m.clientUpdatedAt >= existing.updatedAt) {
-            await this.upsertCourse(userId, m.payload);
+          if (!existing || canOverwrite(existing.updatedAt)) {
+            await this.upsertCourse(userId, {
+              ...m.payload,
+              updatedAt: serverNowIso,
+              tasks: m.payload.tasks.map((t) => ({ ...t, updatedAt: serverNowIso })),
+            });
           }
         } else if (m.action === 'patch') {
           const existing = await this.getCourseById(userId, m.payload.id);
-          if (existing && m.clientUpdatedAt >= existing.updatedAt) {
+          if (existing && canOverwrite(existing.updatedAt)) {
             await this.updateCourse(userId, m.payload.id, m.payload);
           }
         }
       } else if (m.entity === 'course_task') {
         if (m.action === 'upsert') {
-          await this.upsertCourseTask(userId, m.payload);
+          await this.upsertCourseTask(userId, { ...m.payload, updatedAt: serverNowIso });
         } else if (m.action === 'patch') {
           const existing = await this.getTaskById(userId, m.payload.id);
-          if (existing && m.clientUpdatedAt >= existing.task.updatedAt) {
+          if (existing && canOverwrite(existing.task.updatedAt)) {
             await this.patchTask(userId, m.payload.id, m.payload);
           }
         } else if (m.action === 'delete') {
@@ -783,10 +847,11 @@ export class PostgresRepository implements CadenceRepository {
       appliedIds.push(m.mutationId);
     }
 
-    const [allHabits, logs, allCourses, profile] = await Promise.all([
+    const [allHabits, logs, allCourses, deletions, profile] = await Promise.all([
       this.listHabits(userId, true),
       this.listHabitLogs(userId, since),
       this.listCourses(userId),
+      this.listDeletionsSince(userId, since),
       this.getUserById(userId),
     ]);
 
@@ -796,8 +861,9 @@ export class PostgresRepository implements CadenceRepository {
       habits: allHabits,
       logs,
       courses: allCourses,
+      deletions,
       profile,
-      serverTime: new Date().toISOString(),
+      serverTime: serverNowIso,
     };
   }
 

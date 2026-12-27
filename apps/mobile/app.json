@@ -11,7 +11,9 @@
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 26
+            "minSdkVersion": 26,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36
           }
         }
       ],
@@ -30,10 +32,31 @@
           "motionPermission": "Allow Cadence to count your daily walking steps."
         }
       ],
-      "react-native-health-connect"
+      "react-native-health-connect",
+      "expo-font",
+      "expo-status-bar",
+      "@sentry/react-native",
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "TodayHabits",
+              "label": "Today's Habits",
+              "minWidth": "250dp",
+              "minHeight": "120dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "description": "See and tick off today's habits from your home screen.",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ]
     ],
     "android": {
-      "package": "com.cadence.app",
+      "package": "com.dk77.daybyday",
       "permissions": [
         "android.permission.ACTIVITY_RECOGNITION",
         "android.permission.health.READ_STEPS",

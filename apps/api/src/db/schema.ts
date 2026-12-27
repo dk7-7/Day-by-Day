@@ -142,6 +142,20 @@ export const syncMutations = pgTable(
   (table) => [index('sync_mutations_user_idx').on(table.userId)],
 );
 
+export const syncDeletions = pgTable(
+  'sync_deletions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    entity: text('entity').notNull(),
+    recordId: text('record_id').notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('sync_deletions_user_deleted_idx').on(table.userId, table.deletedAt)],
+);
+
 export const leetcodeCache = pgTable('leetcode_cache', {
   username: text('username').primaryKey(),
   payload: jsonb('payload').notNull(),

@@ -17,6 +17,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   addDays,
   LIMITS,
+  parseBulkCourseTasks,
   toLocalDateKeyInTimezone,
   type CourseDraft,
   type CourseDraftTask,
@@ -57,6 +58,8 @@ export default function CreateCourseScreen() {
   const [taskNotes, setTaskNotes] = useState('');
   const [copySourceTask, setCopySourceTask] = useState<CourseDraftTask | null>(null);
   const [copyTargets, setCopyTargets] = useState<number[]>([]);
+  const [pasteModalOpen, setPasteModalOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const totalDays = Math.max(
@@ -286,6 +289,35 @@ export default function CreateCourseScreen() {
     });
     setCopySourceTask(null);
     setCopyTargets([]);
+  };
+
+  const handleApplyPaste = (spreadAcrossDays: boolean) => {
+    const parsed = parseBulkCourseTasks(pasteText, Math.min(30, minutesPerDay));
+    if (parsed.length === 0) {
+      setError('Paste at least one non-empty line.');
+      setPasteModalOpen(false);
+      return;
+    }
+    setTasks((prev) => {
+      const next = [...prev];
+      parsed.forEach((item, idx) => {
+        const targetDay = spreadAcrossDays
+          ? Math.min(totalDays, activeDay + idx)
+          : activeDay;
+        const orderIndex = next.filter((t) => t.dayNumber === targetDay).length;
+        next.push({
+          id: makeTaskId(),
+          dayNumber: targetDay,
+          orderIndex,
+          title: item.title,
+          details: item.details,
+          estMinutes: item.estMinutes,
+        });
+      });
+      return next;
+    });
+    setPasteText('');
+    setPasteModalOpen(false);
   };
 
   const handleSaveCourse = async () => {
@@ -534,9 +566,20 @@ export default function CreateCourseScreen() {
 
               {/* Add / Edit To-do Form */}
               <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
-                  {editingTaskId ? 'Edit to-do' : `Add to-do to Day ${activeDay}`}
-                </Text>
+                <View style={styles.dayMetaRow}>
+                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
+                    {editingTaskId ? 'Edit to-do' : `Add to-do to Day ${activeDay}`}
+                  </Text>
+                  <Pressable
+                    onPress={() => setPasteModalOpen(true)}
+                    style={[styles.pasteChip, { backgroundColor: theme.cardMuted }]}
+                  >
+                    <Ionicons name="clipboard-outline" size={14} color={theme.primary} />
+                    <Text style={{ color: theme.primary, fontWeight: '600', fontSize: 12 }}>
+                      Paste list
+                    </Text>
+                  </Pressable>
+                </View>
                 <View style={styles.row}>
                   <TextInput
                     value={taskTitle}
@@ -759,6 +802,67 @@ export default function CreateCourseScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Paste a list Modal */}
+      <Modal
+        visible={pasteModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPasteModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>
+              Paste a list of to-dos
+            </Text>
+            <Text style={{ color: theme.textMuted, fontSize: 12 }}>
+              One per line. Optional duration and notes: e.g. "Arrays - 30m | 3 problems"
+            </Text>
+            <TextInput
+              value={pasteText}
+              onChangeText={setPasteText}
+              multiline
+              numberOfLines={6}
+              placeholder={'1. Variables & Types - 20m\n2. Loops & Functions (25 min) | Exercises'}
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                {
+                  minHeight: 130,
+                  textAlignVertical: 'top',
+                  paddingTop: 10,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+            />
+            <View style={styles.row}>
+              <Pressable
+                onPress={() => handleApplyPaste(false)}
+                style={[styles.smallBtn, { flex: 1, backgroundColor: theme.cardMuted }]}
+              >
+                <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12 }}>
+                  Add all to Day {activeDay}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => handleApplyPaste(true)}
+                style={[styles.smallPrimaryBtn, { flex: 1, backgroundColor: theme.primary }]}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>
+                  1/day from Day {activeDay}
+                </Text>
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={() => setPasteModalOpen(false)}
+              style={[styles.smallBtn, { backgroundColor: theme.bg }]}
+            >
+              <Text style={{ color: theme.textMuted, fontWeight: '600' }}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -783,6 +887,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: 14, borderWidth: 1, padding: 14, gap: 10 },
   smallPrimaryBtn: { minHeight: 44, paddingHorizontal: 16, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   smallBtn: { minHeight: 44, paddingHorizontal: 14, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  pasteChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
   emptyBox: { borderRadius: 12, borderWidth: 1, padding: 16 },
   taskCard: { borderRadius: 12, borderWidth: 1, padding: 12, gap: 8 },
   taskActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 4 },

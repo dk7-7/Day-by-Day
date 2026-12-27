@@ -11,7 +11,7 @@
     "dev:android": "npm --workspace=@cadence/mobile run android",
     "build:shared": "npm --workspace=@cadence/shared run build",
     "build:api": "npm --workspace=@cadence/api run build",
-    "test": "npm --workspace=@cadence/shared run test && npm --workspace=@cadence/api run test",
+    "test": "npm --workspace=@cadence/shared run test && npm --workspace=@cadence/api run test && npm --workspace=@cadence/mobile run test",
     "lint": "npm --workspace=@cadence/shared run typecheck && npm --workspace=@cadence/api run typecheck && npm --workspace=@cadence/mobile run typecheck"
   }
 }

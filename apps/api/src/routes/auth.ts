@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { googleAuthSchema, refreshTokenSchema, updateProfileSchema } from '@cadence/shared';
 import type { CadenceRepository } from '../db/repository.js';
-import type { AuthService, GoogleTokenVerifier } from '../services/auth.js';
+import { hashToken, type AuthService, type GoogleTokenVerifier } from '../services/auth.js';
 
 export function registerAuthRoutes(
   app: FastifyInstance,
@@ -52,7 +52,10 @@ export function registerAuthRoutes(
   app.post('/auth/logout', async (req, reply) => {
     const userId = req.userId;
     if (!userId) return reply.status(401).send({ error: 'Unauthorized' });
-    await repo.revokeAllUserRefreshTokens(userId);
+    const parsed = refreshTokenSchema.partial().safeParse(req.body ?? {});
+    if (parsed.success && parsed.data.refreshToken) {
+      await repo.revokeRefreshTokenByHash(userId, hashToken(parsed.data.refreshToken));
+    }
     return reply.send({ ok: true });
   });
 

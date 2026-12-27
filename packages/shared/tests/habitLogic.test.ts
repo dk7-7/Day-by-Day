@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeCourseProgress,
   computeDailyCourseMinutes,
   computeDailyProgress,
   computeHabitStreak,
+  computeHeatMap,
   computeOverallStreaks,
+  computeWeeklyBars,
+  formatLogsAsCsv,
   isTimeInQuietHours,
   makeLogId,
+  parseBulkCourseTasks,
   rescheduleCourseTasks,
+  toLocalDateKeyInTimezone,
+  validateHabitInput,
 } from '../src/habitLogic.js';
 import type { Course, CourseTask, Habit, HabitLog } from '../src/types.js';
 
@@ -26,6 +33,19 @@ const baseHabit: Habit = {
 };
 
 describe('habitLogic', () => {
+  it('computes midnight and timezone local_date boundaries accurately', () => {
+    // 2026-12-27T18:35:00Z is 2026-12-28 00:05 in Asia/Kolkata (+05:30)
+    // and 2026-12-27 13:35 in America/New_York (-05:00)
+    const lateUtc = new Date('2026-12-27T18:35:00.000Z');
+    expect(toLocalDateKeyInTimezone('Asia/Kolkata', lateUtc)).toBe('2026-12-28');
+    expect(toLocalDateKeyInTimezone('America/New_York', lateUtc)).toBe('2026-12-27');
+
+    // 2026-12-28T04:55:00Z is still 2026-12-27 23:55 in America/New_York
+    const nyLateNight = new Date('2026-12-28T04:55:00.000Z');
+    expect(toLocalDateKeyInTimezone('America/New_York', nyLateNight)).toBe('2026-12-27');
+    expect(toLocalDateKeyInTimezone('UTC', nyLateNight)).toBe('2026-12-28');
+  });
+
   it('computes daily progress with skipped habits excluded from effectiveTotal', () => {
     const logs = new Map<string, HabitLog>([
       [
@@ -47,39 +67,74 @@ describe('habitLogic', () => {
     expect(summary.percent).toBe(100);
   });
 
-  it('preserves streak when a day is skipped and allows today to be pending', () => {
+  it('preserves streak when a day is skipped and across non-scheduled weekdays', () => {
+    const mwfHabit: Habit = {
+      ...baseHabit,
+      id: 'h-mwf',
+      repeatDays: [1, 3, 5], // Mon, Wed, Fri
+    };
+    // 2026-12-28 is Monday, 2026-12-25 is Friday, 2026-12-23 is Wednesday
     const logs = new Map<string, HabitLog>([
       [
-        makeLogId('h1', '2026-12-26'),
+        makeLogId('h-mwf', '2026-12-25'),
         {
-          id: makeLogId('h1', '2026-12-26'),
+          id: makeLogId('h-mwf', '2026-12-25'),
           userId: 'u1',
-          habitId: 'h1',
-          localDate: '2026-12-26',
+          habitId: 'h-mwf',
+          localDate: '2026-12-25',
           value: 0,
           status: 'skipped',
-          source: 'manual',
-          updatedAt: '2026-12-26T10:00:00Z',
-        },
-      ],
-      [
-        makeLogId('h1', '2026-12-25'),
-        {
-          id: makeLogId('h1', '2026-12-25'),
-          userId: 'u1',
-          habitId: 'h1',
-          localDate: '2026-12-25',
-          value: 6000,
-          status: 'completed',
           source: 'manual',
           updatedAt: '2026-12-25T10:00:00Z',
         },
       ],
+      [
+        makeLogId('h-mwf', '2026-12-23'),
+        {
+          id: makeLogId('h-mwf', '2026-12-23'),
+          userId: 'u1',
+          habitId: 'h-mwf',
+          localDate: '2026-12-23',
+          value: 6000,
+          status: 'completed',
+          source: 'manual',
+          updatedAt: '2026-12-23T10:00:00Z',
+        },
+      ],
     ]);
-    const streak = computeHabitStreak(baseHabit, logs, '2026-12-27', 10);
+    const streak = computeHabitStreak(mwfHabit, logs, '2026-12-28', 14);
     expect(streak.current).toBe(1);
-    const overall = computeOverallStreaks([baseHabit], logs, '2026-12-27', 10);
+    const overall = computeOverallStreaks([mwfHabit], logs, '2026-12-28', 14);
     expect(overall.current).toBe(1);
+  });
+
+  it('builds weekly bars, 10-week heatmap, and CSV export', () => {
+    const logs = new Map<string, HabitLog>([
+      [
+        makeLogId('h1', '2026-12-27'),
+        {
+          id: makeLogId('h1', '2026-12-27'),
+          userId: 'u1',
+          habitId: 'h1',
+          localDate: '2026-12-27',
+          value: 6000,
+          status: 'completed',
+          source: 'health_connect',
+          updatedAt: '2026-12-27T10:00:00Z',
+        },
+      ],
+    ]);
+    const bars = computeWeeklyBars([baseHabit], logs, '2026-12-27');
+    expect(bars).toHaveLength(7);
+    expect(bars[6].isToday).toBe(true);
+    expect(bars[6].percent).toBe(100);
+
+    const grid = computeHeatMap([baseHabit], logs, '2026-12-27', 10);
+    expect(grid).toHaveLength(10);
+    expect(grid[0]).toHaveLength(7);
+
+    const csv = formatLogsAsCsv([baseHabit], Array.from(logs.values()));
+    expect(csv).toContain('2026-12-27,Walking,walking,completed,6000,6000,steps,health_connect');
   });
 
   it('re-anchors earliest overdue task to anchorDate while preserving day gaps', () => {
@@ -134,7 +189,7 @@ describe('habitLogic', () => {
     ]);
   });
 
-  it('computes shared daily course minutes and overnight quiet hours', () => {
+  it('computes shared daily course minutes, course progress, quiet hours, and validation', () => {
     const course: Course = {
       id: 'c1',
       userId: 'u1',
@@ -167,7 +222,28 @@ describe('habitLogic', () => {
       totalMinutes: 45,
       pendingMinutes: 45,
     });
+    expect(computeCourseProgress(course).nextTask?.id).toBe('t1');
     expect(isTimeInQuietHours('23:30', '22:00', '07:00')).toBe(true);
     expect(isTimeInQuietHours('09:00', '22:00', '07:00')).toBe(false);
+    expect(
+      validateHabitInput({
+        name: '',
+        target: 10,
+        unit: 'min',
+        repeatDays: [1],
+        reminderTime: '08:00',
+      }),
+    ).toBe('Enter a habit name.');
+
+    expect(
+      parseBulkCourseTasks(
+        '1. Arrays & Hashing - 30m\n- Two Pointers (25 min) | Practice 3 problems\n* Binary Search',
+        20,
+      ),
+    ).toEqual([
+      { title: 'Arrays & Hashing', estMinutes: 30, details: '' },
+      { title: 'Two Pointers', estMinutes: 25, details: 'Practice 3 problems' },
+      { title: 'Binary Search', estMinutes: 20, details: '' },
+    ]);
   });
 });

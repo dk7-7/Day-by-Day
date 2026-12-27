@@ -1,3 +1,7 @@
+# NOTE: Render free PostgreSQL expires 30 days after creation (+14-day grace period),
+# and free web services spin down after 15 minutes of inactivity.
+# Before real users arrive, move DATABASE_URL to Neon (free tier has no 30-day expiry)
+# or upgrade both services to paid plans (e.g., plan: starter).
 services:
   - type: web
     name: cadence-api
@@ -16,7 +20,7 @@ services:
       - key: GOOGLE_CLIENT_ID
         value: 1066955104463-ktkouge3go5alrun6dtl17agj5seb55n.apps.googleusercontent.com
       - key: GOOGLE_ANDROID_CLIENT_ID
-        value: 1066955104463-brg10bgv1pssoorgf0b788vol48c1mjp.apps.googleusercontent.com
+        value: 1066955104463-c3plvesiuas1dhb3tii1jq4s2sk70upb.apps.googleusercontent.com
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
