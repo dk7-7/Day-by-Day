@@ -1,10 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Alert,
+  Image,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Switch,
   Text,
@@ -12,30 +11,58 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import {
-  formatLogsAsCsv,
-  type TextScale,
-  type ThemePreference,
-} from '@cadence/shared';
-import { api } from '../../src/api/client';
+import type { TextScale, ThemePreference } from '@cadence/shared';
+import { localDb } from '../../src/db/sqlite';
 import { requestNotificationPermission } from '../../src/services/notifications';
 import { useAppStore } from '../../src/store/useAppStore';
 import { getTextScaleFactor, useAppTheme } from '../../src/theme';
 
 export default function ProfileScreen() {
-  const router = useRouter();
-  const { profile, habits, logs, updateProfile, signOut } = useAppStore();
+  const { profile, updateProfile, signOut } = useAppStore();
   const theme = useAppTheme(profile?.theme);
   const scaleFactor = getTextScaleFactor(profile?.textScale);
 
   const [leetcodeUsername, setLeetcodeUsername] = useState(profile?.leetcodeUsername ?? '');
   const [budgetInput, setBudgetInput] = useState(String(profile?.dailyStudyBudgetMinutes ?? 60));
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    void localDb.loadProfilePhotoUri().then(setPhotoUri);
+  }, []);
 
   const displayName = profile?.displayName || 'Day by Day User';
   const initial = displayName.trim().charAt(0).toUpperCase() || 'D';
+
+  const handlePickPhoto = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setMessage('Photo library permission denied in Android settings.');
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.7,
+    });
+
+    if (!result.canceled && result.assets[0]?.uri) {
+      const uri = result.assets[0].uri;
+      setPhotoUri(uri);
+      await localDb.saveProfilePhotoUri(uri);
+      setMessage('Profile picture updated.');
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    setPhotoUri(null);
+    await localDb.saveProfilePhotoUri(null);
+    setMessage('Profile picture removed.');
+  };
 
   const saveUsername = async () => {
     await updateProfile({ leetcodeUsername: leetcodeUsername.trim() });
@@ -60,24 +87,6 @@ export default function ProfileScreen() {
     await updateProfile({ remindersEnabled: enabled });
   };
 
-  const handleExportCsv = async () => {
-    const csv = formatLogsAsCsv(habits, logs);
-    await Share.share({ message: csv, title: 'Day by Day habit export' });
-  };
-
-  const handleDeleteAccount = () => {
-    const confirmDelete = async () => {
-      await api.deleteAccount();
-      await signOut();
-      router.replace('/onboarding');
-    };
-
-    Alert.alert('Delete account', 'This permanently deletes all your habits, logs, and courses.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => void confirmDelete() },
-    ]);
-  };
-
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">
@@ -87,9 +96,24 @@ export default function ProfileScreen() {
           </Text>
 
           <View style={[styles.heroCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <View style={[styles.avatar, { backgroundColor: theme.primarySoft }]}>
-              <Text style={{ fontSize: 20, fontWeight: '800', color: theme.primary }}>{initial}</Text>
-            </View>
+            <Pressable
+              onPress={() => void handlePickPhoto()}
+              accessibilityRole="button"
+              accessibilityLabel="Choose profile picture from device"
+              style={styles.avatarWrap}
+            >
+              {photoUri ? (
+                <Image source={{ uri: photoUri }} style={styles.avatarImage} />
+              ) : (
+                <View style={[styles.avatar, { backgroundColor: theme.primarySoft }]}>
+                  <Text style={{ fontSize: 22, fontWeight: '800', color: theme.primary }}>{initial}</Text>
+                </View>
+              )}
+              <View style={[styles.cameraBadge, { backgroundColor: theme.primary, borderColor: theme.card }]}>
+                <Ionicons name="camera" size={12} color="#FFFFFF" />
+              </View>
+            </Pressable>
+
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 17 * scaleFactor, fontWeight: '800', color: theme.text }}>
                 {displayName}
@@ -97,6 +121,20 @@ export default function ProfileScreen() {
               <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, marginTop: 2 }}>
                 {profile?.email} · {profile?.timezone}
               </Text>
+              <View style={styles.photoActions}>
+                <Pressable onPress={() => void handlePickPhoto()}>
+                  <Text style={{ fontSize: 12 * scaleFactor, fontWeight: '700', color: theme.primary }}>
+                    {photoUri ? 'Change photo' : 'Add photo'}
+                  </Text>
+                </Pressable>
+                {photoUri ? (
+                  <Pressable onPress={() => void handleRemovePhoto()}>
+                    <Text style={{ fontSize: 12 * scaleFactor, fontWeight: '600', color: theme.textMuted }}>
+                      Remove
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
           </View>
 
@@ -226,27 +264,11 @@ export default function ProfileScreen() {
           </View>
 
           <Pressable
-            onPress={() => void handleExportCsv()}
-            style={[styles.outlineBtn, { borderColor: theme.border, backgroundColor: theme.card }]}
-          >
-            <Ionicons name="download-outline" size={18} color={theme.text} />
-            <Text style={{ color: theme.text, fontWeight: '700' }}>Export habit logs (CSV)</Text>
-          </Pressable>
-
-          <Pressable
             onPress={() => void signOut()}
             style={[styles.outlineBtn, { borderColor: theme.border, backgroundColor: theme.card }]}
           >
             <Ionicons name="log-out-outline" size={18} color={theme.text} />
             <Text style={{ color: theme.text, fontWeight: '700' }}>Sign out</Text>
-          </Pressable>
-
-          <Pressable
-            onPress={handleDeleteAccount}
-            style={[styles.outlineBtn, { borderColor: theme.danger, backgroundColor: theme.card }]}
-          >
-            <Ionicons name="trash-outline" size={18} color={theme.danger} />
-            <Text style={{ color: theme.danger, fontWeight: '700' }}>Delete account</Text>
           </Pressable>
 
           <View style={{ height: 96 }} />
@@ -267,12 +289,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
   },
+  avatarWrap: {
+    position: 'relative',
+  },
   avatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 18,
+    width: 60,
+    height: 60,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  avatarImage: {
+    width: 60,
+    height: 60,
+    borderRadius: 20,
+  },
+  cameraBadge: {
+    position: 'absolute',
+    right: -4,
+    bottom: -4,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoActions: {
+    flexDirection: 'row',
+    gap: 14,
+    marginTop: 6,
   },
   toastCard: {
     borderRadius: 12,

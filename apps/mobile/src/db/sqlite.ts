@@ -97,6 +97,28 @@ export const localDb = {
     return row ? (JSON.parse(row.value) as CourseDraft) : null;
   },
 
+  async loadProfilePhotoUri(): Promise<string | null> {
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM kv_store WHERE key = ?',
+      'profile_photo_uri',
+    );
+    return row?.value ?? null;
+  },
+
+  async saveProfilePhotoUri(uri: string | null): Promise<void> {
+    const db = await getDb();
+    if (!uri) {
+      await db.runAsync('DELETE FROM kv_store WHERE key = ?', 'profile_photo_uri');
+      return;
+    }
+    await db.runAsync(
+      'INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)',
+      'profile_photo_uri',
+      uri,
+    );
+  },
+
   async saveCourseDraft(draft: CourseDraft | null): Promise<void> {
     const db = await getDb();
     if (!draft) {
