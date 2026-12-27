@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   BackHandler,
   KeyboardAvoidingView,
   Modal,
@@ -190,6 +191,29 @@ export default function CreateCourseScreen() {
     return true;
   };
 
+  const confirmDayReductionIfNeeded = (onConfirmed: () => void) => {
+    const droppedCount = tasks.filter((t) => t.dayNumber > totalDays).length;
+    if (droppedCount > 0) {
+      Alert.alert(
+        'Remove extra to-dos?',
+        `Reducing the course to ${totalDays} day(s) will remove ${droppedCount} to-do${droppedCount === 1 ? '' : 's'} on later days.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Continue',
+            style: 'destructive',
+            onPress: () => {
+              setTasks((prev) => prev.filter((t) => t.dayNumber <= totalDays));
+              onConfirmed();
+            },
+          },
+        ],
+      );
+      return;
+    }
+    onConfirmed();
+  };
+
   const handleSaveTask = () => {
     setError(null);
     const clean = taskTitle.trim();
@@ -333,7 +357,7 @@ export default function CreateCourseScreen() {
 
     const now = new Date().toISOString();
     const courseId = existingCourse?.id ?? `course_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const existingDoneMap = new Map(existingCourse?.tasks.map((t) => [t.id, t.doneAt]) ?? []);
+    const existingTaskMap = new Map(existingCourse?.tasks.map((t) => [t.id, t]) ?? []);
 
     const saved = await saveCourse({
       id: courseId,
@@ -345,20 +369,24 @@ export default function CreateCourseScreen() {
       status: existingCourse?.status ?? 'active',
       createdAt: existingCourse?.createdAt ?? now,
       updatedAt: now,
-      tasks: validTasks.map((t) => ({
-        id: t.id,
-        courseId,
-        dayNumber: t.dayNumber,
-        weekNumber: Math.ceil(t.dayNumber / 7),
-        orderIndex: t.orderIndex,
-        dueDate: addDays(startDate, t.dayNumber - 1),
-        title: t.title,
-        details: t.details,
-        estMinutes: t.estMinutes,
-        kind: 'learn',
-        doneAt: existingDoneMap.get(t.id) ?? null,
-        updatedAt: now,
-      })),
+      tasks: validTasks.map((t) => {
+        const prevTask = existingTaskMap.get(t.id);
+        const keepCompletedDue = Boolean(prevTask?.doneAt);
+        return {
+          id: t.id,
+          courseId,
+          dayNumber: t.dayNumber,
+          weekNumber: Math.ceil(t.dayNumber / 7),
+          orderIndex: t.orderIndex,
+          dueDate: keepCompletedDue ? prevTask!.dueDate : addDays(startDate, t.dayNumber - 1),
+          title: t.title,
+          details: t.details,
+          estMinutes: t.estMinutes,
+          kind: prevTask?.kind ?? 'learn',
+          doneAt: prevTask?.doneAt ?? null,
+          updatedAt: now,
+        };
+      }),
     });
 
     if (!existingCourse) {
@@ -407,7 +435,7 @@ export default function CreateCourseScreen() {
             </Pressable>
             <Pressable
               onPress={() => {
-                if (validateStep1()) setStep(2);
+                if (validateStep1()) confirmDayReductionIfNeeded(() => setStep(2));
               }}
               style={[
                 styles.stepPill,
@@ -495,7 +523,7 @@ export default function CreateCourseScreen() {
 
               <Pressable
                 onPress={() => {
-                  if (validateStep1()) setStep(2);
+                  if (validateStep1()) confirmDayReductionIfNeeded(() => setStep(2));
                 }}
                 style={[styles.primaryBtn, { backgroundColor: theme.primary, marginTop: 12 }]}
               >

@@ -149,6 +149,7 @@ export function computeDailyProgress(
   for (const habit of habitsDue) {
     const status = getLogStatus(logsByKey.get(makeLogId(habit.id, dateKey)));
     if (status === 'completed') completed += 1;
+    else if (status === 'partial') completed += 0.5;
     else if (status === 'skipped') skipped += 1;
   }
 
@@ -164,7 +165,7 @@ export function computeDailyProgress(
       ? 0
       : effectiveTotal === 0
         ? 100
-        : Math.round((completed / effectiveTotal) * 100);
+        : Math.min(100, Math.round((completed / effectiveTotal) * 100));
 
   return { completed, skipped, pending, total, effectiveTotal, percent };
 }
@@ -313,11 +314,12 @@ export function computeWeeklyBars(
     for (const h of due) {
       const s = logsByKey.get(makeLogId(h.id, dateKey))?.status;
       if (s === 'completed') completed += 1;
+      else if (s === 'partial') completed += 0.5;
       else if (s === 'skipped') skipped += 1;
     }
     const effective = Math.max(0, due.length - skipped);
     const percent =
-      due.length === 0 ? 0 : effective === 0 ? 100 : Math.round((completed / effective) * 100);
+      due.length === 0 ? 0 : effective === 0 ? 100 : Math.min(100, Math.round((completed / effective) * 100));
     points.push({
       dateKey,
       label: DAY_LABELS[getWeekday(dateKey)],
@@ -363,11 +365,12 @@ export function computeHeatMap(
       for (const h of due) {
         const s = logsByKey.get(makeLogId(h.id, dateKey))?.status;
         if (s === 'completed') completed += 1;
+        else if (s === 'partial') completed += 0.5;
         else if (s === 'skipped') skipped += 1;
       }
       const effective = Math.max(0, due.length - skipped);
       const percent =
-        isFuture || effective === 0 ? 0 : Math.round((completed / effective) * 100);
+        isFuture || effective === 0 ? 0 : Math.min(100, Math.round((completed / effective) * 100));
       let level: 0 | 1 | 2 | 3 | 4 = 0;
       if (!isFuture && completed > 0) {
         if (percent >= 100) level = 4;
@@ -572,6 +575,76 @@ export interface ParsedBulkTask {
  * - "1. Two Pointers (25 min) | Practice 3 problems"
  * - "* Binary Search"
  */
+export interface DashboardCourseRow {
+  course: Course;
+  completed: number;
+  total: number;
+  percent: number;
+  nextTask: CourseTask | null;
+  overdueCount: number;
+}
+
+export interface DashboardSummary {
+  todayHabitsDone: number;
+  todayHabitsTotal: number;
+  todayTasksDone: number;
+  todayTasksTotal: number;
+  overdueTasks: Array<{ course: Course; task: CourseTask }>;
+  activeCourses: DashboardCourseRow[];
+}
+
+export function computeDashboardSummary(
+  habits: Habit[],
+  courses: Course[],
+  logsByKey: Map<string, HabitLog>,
+  todayKey: string,
+): DashboardSummary {
+  const activeHabits = habits.filter((h) => !h.archived);
+  const habitsDue = getHabitsDueOnDate(activeHabits, todayKey);
+  const todayHabitsDone = habitsDue.reduce((sum, h) => {
+    const s = logsByKey.get(makeLogId(h.id, todayKey))?.status;
+    if (s === 'completed') return sum + 1;
+    if (s === 'partial') return sum + 0.5;
+    return sum;
+  }, 0);
+
+  const activeCourseList = courses.filter((c) => c.status !== 'archived');
+  const tasksDue = getCourseTasksDueOnDate(activeCourseList, todayKey);
+  const todayTasksDone = tasksDue.filter((item) => Boolean(item.task.doneAt)).length;
+
+  const overdueTasks: Array<{ course: Course; task: CourseTask }> = [];
+  const activeCourses: DashboardCourseRow[] = [];
+
+  for (const course of activeCourseList) {
+    const stats = computeCourseProgress(course);
+    let overdueCount = 0;
+    for (const task of course.tasks) {
+      if (!task.doneAt && task.dueDate < todayKey) {
+        overdueCount += 1;
+        overdueTasks.push({ course, task });
+      }
+    }
+    activeCourses.push({
+      course,
+      ...stats,
+      overdueCount,
+    });
+  }
+
+  overdueTasks.sort(
+    (a, b) => a.task.dueDate.localeCompare(b.task.dueDate) || a.task.dayNumber - b.task.dayNumber,
+  );
+
+  return {
+    todayHabitsDone,
+    todayHabitsTotal: habitsDue.length,
+    todayTasksDone,
+    todayTasksTotal: tasksDue.length,
+    overdueTasks,
+    activeCourses,
+  };
+}
+
 export function parseBulkCourseTasks(rawText: string, defaultMinutes: number = 20): ParsedBulkTask[] {
   const safeDefault = Math.max(1, Math.min(LIMITS.MAX_MINUTES_PER_DAY, Math.round(defaultMinutes)));
   const lines = rawText
@@ -608,4 +681,38 @@ export function parseBulkCourseTasks(rawText: string, defaultMinutes: number = 2
     results.push({ title, estMinutes, details });
   }
   return results;
+}
+
+export function getHabitLogProgressPercent(status: LogStatus): 0 | 50 | 100 {
+  if (status === 'completed') return 100;
+  if (status === 'partial') return 50;
+  return 0;
+}
+
+export function migrateHabitLogStatus(log: HabitLog, target: number): HabitLog {
+  if (log.status === 'skipped' || log.status === 'missed') {
+    return log;
+  }
+  if (log.value >= target && target > 0) {
+    return log.status === 'completed' ? log : { ...log, status: 'completed' };
+  }
+  if (log.value > 0) {
+    return log.status === 'partial' ? log : { ...log, status: 'partial' };
+  }
+  return log;
+}
+
+export function isHabitLogMutationAllowed(
+  localDate: string,
+  actionTimestampIso: string,
+  timezone: string,
+  status?: LogStatus,
+): boolean {
+  const parsed = new Date(actionTimestampIso);
+  if (Number.isNaN(parsed.getTime())) return false;
+  const actionDateKey = toLocalDateKeyInTimezone(timezone || 'UTC', parsed);
+  if (status === 'missed') {
+    return actionDateKey >= localDate;
+  }
+  return actionDateKey === localDate;
 }

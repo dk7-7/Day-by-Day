@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import type { TextScale, ThemePreference } from '@cadence/shared';
@@ -20,12 +20,11 @@ import { useAppStore } from '../../src/store/useAppStore';
 import { getTextScaleFactor, useAppTheme } from '../../src/theme';
 
 export default function ProfileScreen() {
+  const insets = useSafeAreaInsets();
   const { profile, updateProfile, signOut } = useAppStore();
   const theme = useAppTheme(profile?.theme);
   const scaleFactor = getTextScaleFactor(profile?.textScale);
 
-  const [leetcodeUsername, setLeetcodeUsername] = useState(profile?.leetcodeUsername ?? '');
-  const [budgetInput, setBudgetInput] = useState(String(profile?.dailyStudyBudgetMinutes ?? 60));
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -62,18 +61,6 @@ export default function ProfileScreen() {
     setPhotoUri(null);
     await localDb.saveProfilePhotoUri(null);
     setMessage('Profile picture removed.');
-  };
-
-  const saveUsername = async () => {
-    await updateProfile({ leetcodeUsername: leetcodeUsername.trim() });
-    setMessage('LeetCode username saved.');
-  };
-
-  const saveBudget = async () => {
-    const mins = Math.max(10, Math.min(480, Math.round(Number(budgetInput) || 60)));
-    setBudgetInput(String(mins));
-    await updateProfile({ dailyStudyBudgetMinutes: mins });
-    setMessage(`Daily study budget updated to ${mins} minutes.`);
   };
 
   const handleToggleReminders = async (enabled: boolean) => {
@@ -144,44 +131,6 @@ export default function ProfileScreen() {
               <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 13 }}>{message}</Text>
             </View>
           ) : null}
-
-          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>Daily study budget (min)</Text>
-            <View style={styles.row}>
-              <TextInput
-                value={budgetInput}
-                onChangeText={setBudgetInput}
-                keyboardType="number-pad"
-                style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.bg }]}
-              />
-              <Pressable
-                onPress={() => void saveBudget()}
-                style={[styles.smallBtn, { backgroundColor: theme.primary }]}
-              >
-                <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Save</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>LeetCode username (public)</Text>
-            <View style={styles.row}>
-              <TextInput
-                value={leetcodeUsername}
-                onChangeText={setLeetcodeUsername}
-                autoCapitalize="none"
-                placeholder="username"
-                placeholderTextColor={theme.textMuted}
-                style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.bg }]}
-              />
-              <Pressable
-                onPress={() => void saveUsername()}
-                style={[styles.smallBtn, { backgroundColor: theme.primary }]}
-              >
-                <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Save</Text>
-              </Pressable>
-            </View>
-          </View>
 
           <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={styles.switchRow}>
@@ -271,7 +220,7 @@ export default function ProfileScreen() {
             <Text style={{ color: theme.text, fontWeight: '700' }}>Sign out</Text>
           </Pressable>
 
-          <View style={{ height: 96 }} />
+          <View style={{ height: 120 + insets.bottom }} />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { addDays, toLocalDateKeyInTimezone } from '@cadence/shared';
 import type { Course, Habit, HabitLog, SyncMutation, UserProfile } from '@cadence/shared';
 
 const memoryState = {
@@ -61,6 +62,9 @@ vi.mock('../src/db/sqlite', () => ({
     }),
     upsertCourse: vi.fn(async (c: Course) => {
       memoryState.courses = [...memoryState.courses.filter((x) => x.id !== c.id), c];
+    }),
+    deleteCourse: vi.fn(async (id: string) => {
+      memoryState.courses = memoryState.courses.filter((x) => x.id !== id);
     }),
     replaceCourses: vi.fn(async (cs: Course[]) => {
       memoryState.courses = cs;
@@ -175,9 +179,10 @@ describe('useAppStore offline-to-online sync & app flows', () => {
     await useAppStore.getState().hydrate();
     expect(useAppStore.getState().habits).toHaveLength(1);
 
-    // Offline habit tick
-    await useAppStore.getState().toggleHabitComplete(memoryState.habits[0], '2026-12-27');
-    expect(useAppStore.getState().logs.some((l) => l.id === 'h1_2026-12-27')).toBe(true);
+    // Offline habit tick on today
+    const todayKey = toLocalDateKeyInTimezone('Asia/Kolkata');
+    await useAppStore.getState().toggleHabitComplete(memoryState.habits[0], todayKey);
+    expect(useAppStore.getState().logs.some((l) => l.id === `h1_${todayKey}`)).toBe(true);
     expect(useAppStore.getState().undo?.label).toBe('Completed Walking');
 
     // Offline manual course creation
@@ -225,15 +230,16 @@ describe('useAppStore offline-to-online sync & app flows', () => {
 
   it('reverts a habit completion cleanly when undo is triggered within 5 seconds', async () => {
     await useAppStore.getState().hydrate();
-    await useAppStore.getState().toggleHabitComplete(memoryState.habits[0], '2026-12-27');
-    expect(useAppStore.getState().logs.some((l) => l.id === 'h1_2026-12-27')).toBe(true);
+    const todayKey = toLocalDateKeyInTimezone('Asia/Kolkata');
+    await useAppStore.getState().toggleHabitComplete(memoryState.habits[0], todayKey);
+    expect(useAppStore.getState().logs.some((l) => l.id === `h1_${todayKey}`)).toBe(true);
 
     const undo = useAppStore.getState().undo;
     expect(undo).toBeTruthy();
     useAppStore.getState().clearUndo();
     await undo!.revert();
 
-    expect(useAppStore.getState().logs.some((l) => l.id === 'h1_2026-12-27')).toBe(false);
+    expect(useAppStore.getState().logs.some((l) => l.id === `h1_${todayKey}`)).toBe(false);
   });
 
   it('blocks duplicate active habits offline, supports remove + 5s undo, and restores archived habit with history', async () => {
@@ -285,5 +291,157 @@ describe('useAppStore offline-to-online sync & app flows', () => {
     expect(restored.id).toBe('h1');
     expect(restored.archived).toBe(false);
     expect(restored.target).toBe(8000);
+  });
+
+  it('edits and deletes courses offline and flushes course delete on sync', async () => {
+    memoryState.courses = [
+      {
+        id: 'c-local',
+        userId: 'u1',
+        title: 'Local Course',
+        level: 'beginner',
+        startDate: '2026-12-20',
+        days: 2,
+        minutesPerDay: 30,
+        status: 'active',
+        tasks: [
+          {
+            id: 'cl-1',
+            courseId: 'c-local',
+            dayNumber: 1,
+            weekNumber: 1,
+            orderIndex: 0,
+            dueDate: '2026-12-20',
+            title: 'Done Task',
+            details: '',
+            estMinutes: 30,
+            kind: 'learn',
+            doneAt: '2026-12-20T09:00:00.000Z',
+            updatedAt: '2026-12-20T09:00:00.000Z',
+          },
+          {
+            id: 'cl-2',
+            courseId: 'c-local',
+            dayNumber: 2,
+            weekNumber: 1,
+            orderIndex: 0,
+            dueDate: '2026-12-21',
+            title: 'Pending Task',
+            details: '',
+            estMinutes: 30,
+            kind: 'practice',
+            doneAt: null,
+            updatedAt: '2026-12-20T00:00:00.000Z',
+          },
+        ],
+        createdAt: '2026-12-20T00:00:00.000Z',
+        updatedAt: '2026-12-20T00:00:00.000Z',
+      },
+    ];
+
+    await useAppStore.getState().hydrate();
+    expect(useAppStore.getState().courses).toHaveLength(1);
+
+    // Edit course offline while keeping done task intact
+    await useAppStore.getState().saveCourse({
+      ...memoryState.courses[0],
+      title: 'Edited Local Course',
+      startDate: '2026-12-25',
+      tasks: [
+        memoryState.courses[0].tasks[0],
+        { ...memoryState.courses[0].tasks[1], dueDate: '2026-12-26' },
+      ],
+      updatedAt: '2026-12-27T10:00:00.000Z',
+    });
+    expect(useAppStore.getState().courses[0].title).toBe('Edited Local Course');
+    expect(useAppStore.getState().courses[0].tasks[0].doneAt).toBe('2026-12-20T09:00:00.000Z');
+
+    // Delete course offline -> queues course delete in outbox
+    await useAppStore.getState().removeCourse('c-local');
+    expect(useAppStore.getState().courses).toHaveLength(0);
+    expect(useAppStore.getState().outboxCount).toBe(2);
+
+    // Reconnect and flush
+    serverOnline = true;
+    await useAppStore.getState().flushSync();
+    expect(useAppStore.getState().outboxCount).toBe(0);
+    expect(serverCalls.some((m) => m.entity === 'course' && m.action === 'delete')).toBe(true);
+  });
+
+  it('supports Completed/Partial switching, enforces midnight lock, records missed habits, and locks past course completions', async () => {
+    const todayKey = toLocalDateKeyInTimezone('Asia/Kolkata');
+    const yesterdayKey = addDays(todayKey, -1);
+    memoryState.habits[0].createdAt = `${yesterdayKey}T06:00:00.000Z`;
+    memoryState.courses = [
+      {
+        id: 'c-lock',
+        userId: 'u1',
+        title: 'Course Lock',
+        level: 'beginner',
+        startDate: yesterdayKey,
+        days: 2,
+        minutesPerDay: 20,
+        status: 'active',
+        tasks: [
+          {
+            id: 't-past-done',
+            courseId: 'c-lock',
+            dayNumber: 1,
+            weekNumber: 1,
+            orderIndex: 0,
+            dueDate: yesterdayKey,
+            title: 'Done Yesterday',
+            details: '',
+            estMinutes: 20,
+            kind: 'learn',
+            doneAt: `${yesterdayKey}T10:00:00.000Z`,
+            updatedAt: `${yesterdayKey}T10:00:00.000Z`,
+          },
+          {
+            id: 't-overdue',
+            courseId: 'c-lock',
+            dayNumber: 1,
+            weekNumber: 1,
+            orderIndex: 1,
+            dueDate: yesterdayKey,
+            title: 'Overdue Today',
+            details: '',
+            estMinutes: 20,
+            kind: 'practice',
+            doneAt: null,
+            updatedAt: `${yesterdayKey}T00:00:00.000Z`,
+          },
+        ],
+        createdAt: `${yesterdayKey}T00:00:00.000Z`,
+        updatedAt: `${yesterdayKey}T00:00:00.000Z`,
+      },
+    ];
+
+    await useAppStore.getState().hydrate();
+
+    // Yesterday's unmarked habit is recorded as missed on rollover
+    const missedLog = useAppStore.getState().logs.find((l) => l.id === `h1_${yesterdayKey}`);
+    expect(missedLog?.status).toBe('missed');
+
+    // Past date cannot be edited
+    await expect(
+      useAppStore.getState().toggleHabitComplete(memoryState.habits[0], yesterdayKey),
+    ).rejects.toThrow('Day is locked after midnight');
+
+    // Today can switch Partial -> Completed
+    await useAppStore.getState().markHabitPartial(memoryState.habits[0], todayKey);
+    expect(useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`)?.status).toBe('partial');
+    await useAppStore.getState().toggleHabitComplete(memoryState.habits[0], todayKey);
+    expect(useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`)?.status).toBe('completed');
+
+    // Past completed course task cannot be changed, overdue task can be completed dated today
+    await expect(useAppStore.getState().toggleCourseTask('t-past-done', false)).rejects.toThrow(
+      'Past completions cannot be changed',
+    );
+    await useAppStore.getState().toggleCourseTask('t-overdue', true);
+    const completedOverdue = useAppStore
+      .getState()
+      .courses[0].tasks.find((t) => t.id === 't-overdue');
+    expect(toLocalDateKeyInTimezone('Asia/Kolkata', new Date(completedOverdue!.doneAt!))).toBe(todayKey);
   });
 });

@@ -13,7 +13,6 @@ import {
   registerReminderActions,
   snoozeHabitReminder,
 } from '../src/services/notifications';
-import { fetchTodayStepsIfPermitted } from '../src/services/steps';
 import { useAppStore } from '../src/store/useAppStore';
 import { useAppTheme } from '../src/theme';
 
@@ -29,41 +28,26 @@ const queryClient = new QueryClient({
   },
 });
 
-async function refreshWalkingStepsInBackground() {
-  const state = useAppStore.getState();
-  if (!state.authenticated || !state.profile) return;
-  const todayKey = toLocalDateKeyInTimezone(state.profile.timezone || 'UTC');
-  const walkingHabit = state.habits.find((h) => !h.archived && h.type === 'walking');
-  if (!walkingHabit) return;
-
-  const res = await fetchTodayStepsIfPermitted();
-  if (!res) return;
-  const existingVal = state.logs.find((l) => l.id === makeLogId(walkingHabit.id, todayKey))?.value ?? 0;
-  if (res.steps > existingVal) {
-    await state.logHabitProgress(walkingHabit, todayKey, res.steps, res.source);
-  }
-}
-
 function RootNavigator() {
-  const { hydrated, authenticated, profile, hydrate, flushSync } = useAppStore();
+  const { hydrated, authenticated, profile, hydrate, flushSync, reconcileDayRollover } = useAppStore();
   const theme = useAppTheme(profile?.theme);
   const router = useRouter();
   const segments = useSegments();
 
   useEffect(() => {
-    void hydrate().then(() => refreshWalkingStepsInBackground());
+    void hydrate();
     void registerReminderActions();
   }, [hydrate]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
+        void reconcileDayRollover();
         void flushSync();
-        void refreshWalkingStepsInBackground();
       }
     });
     return () => sub.remove();
-  }, [flushSync]);
+  }, [flushSync, reconcileDayRollover]);
 
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {

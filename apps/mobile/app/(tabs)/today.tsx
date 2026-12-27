@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import {
@@ -14,15 +14,9 @@ import {
   logsArrayToMap,
   toLocalDateKeyInTimezone,
 } from '@cadence/shared';
-import { api } from '../../src/api/client';
 import { HabitRow } from '../../src/components/HabitRow';
 import { ProgressRing } from '../../src/components/ProgressRing';
 import { UndoToast } from '../../src/components/UndoToast';
-import {
-  fetchTodayStepsIfPermitted,
-  requestAndFetchTodaySteps,
-  subscribeLiveSteps,
-} from '../../src/services/steps';
 import { useAppStore } from '../../src/store/useAppStore';
 import { getTextScaleFactor, useAppTheme } from '../../src/theme';
 
@@ -40,21 +34,25 @@ export default function TodayScreen() {
     undo,
     setSelectedDate,
     toggleHabitComplete,
+    markHabitPartial,
     skipHabit,
-    logHabitProgress,
+    reconcileDayRollover,
     toggleCourseTask,
     rescheduleCourse,
     clearUndo,
     flushSync,
   } = useAppStore();
 
+  const insets = useSafeAreaInsets();
   const theme = useAppTheme(profile?.theme);
   const scaleFactor = getTextScaleFactor(profile?.textScale);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
+  const tz = profile?.timezone || 'UTC';
   const todayKey = useMemo(
-    () => toLocalDateKeyInTimezone(profile?.timezone || 'UTC'),
-    [profile?.timezone],
+    () => toLocalDateKeyInTimezone(tz, new Date(nowTick)),
+    [tz, nowTick],
   );
 
   const logsByKey = useMemo(() => logsArrayToMap(logs), [logs]);
@@ -76,71 +74,29 @@ export default function TodayScreen() {
     [habits, courses, logsByKey, todayKey],
   );
 
-  // Sync device steps for walking habits on today's view (only if permission already granted)
+  // Refresh Today at local midnight and when the app is reopened
   useEffect(() => {
-    if (selectedDate !== todayKey) return;
-    const walkingHabit = habitsDue.find((h) => h.type === 'walking');
-    if (!walkingHabit) return;
+    const checkRollover = () => {
+      setNowTick(Date.now());
+      void reconcileDayRollover();
+    };
 
-    let baseSteps = 0;
-    let active = true;
-    fetchTodayStepsIfPermitted().then((res) => {
-      if (!active || !res) return;
-      baseSteps = res.steps;
-      const existingVal = logsByKey.get(`${walkingHabit.id}_${todayKey}`)?.value ?? 0;
-      if (res.steps > existingVal) {
-        void logHabitProgress(walkingHabit, todayKey, res.steps, res.source);
-      }
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') checkRollover();
     });
 
-    const unsub = subscribeLiveSteps((delta) => {
-      if (!active) return;
-      const total = baseSteps + delta;
-      const existingVal = logsByKey.get(`${walkingHabit.id}_${todayKey}`)?.value ?? 0;
-      if (total > existingVal) {
-        void logHabitProgress(walkingHabit, todayKey, total, 'pedometer');
+    const interval = setInterval(() => {
+      const latestKey = toLocalDateKeyInTimezone(tz);
+      if (latestKey !== todayKey) {
+        checkRollover();
       }
-    });
+    }, 30_000);
 
     return () => {
-      active = false;
-      unsub();
+      sub.remove();
+      clearInterval(interval);
     };
-  }, [selectedDate, todayKey, habitsDue.length]);
-
-  const handleSyncSteps = async (habitId: string) => {
-    const habit = habits.find((h) => h.id === habitId);
-    if (!habit) return;
-    const res = await requestAndFetchTodaySteps();
-    if (!res) {
-      setStatusBanner('Step counter unavailable or permission denied. Enter steps manually.');
-      return;
-    }
-    const existingVal = logsByKey.get(`${habit.id}_${todayKey}`)?.value ?? 0;
-    const nextVal = Math.max(existingVal, res.steps);
-    await logHabitProgress(habit, todayKey, nextVal, res.source);
-    setStatusBanner(`Synced ${res.steps.toLocaleString('en-US')} steps from phone.`);
-  };
-
-  const handleLeetCodeCheck = async (habitId: string) => {
-    const habit = habits.find((h) => h.id === habitId);
-    if (!habit) return;
-    try {
-      const { result } = await api.checkLeetCode();
-      if (!result.found) {
-        setStatusBanner(`LeetCode user "${result.username}" not found.`);
-        return;
-      }
-      const existing = logsByKey.get(`${habit.id}_${todayKey}`)?.value ?? 0;
-      const nextVal = Math.max(existing, result.recentAcceptedToday);
-      await logHabitProgress(habit, todayKey, nextVal, 'leetcode');
-      setStatusBanner(
-        `LeetCode: ${result.recentAcceptedToday} accepted today (${result.totalSolved} total).`,
-      );
-    } catch (err) {
-      setStatusBanner(err instanceof Error ? err.message : 'LeetCode check failed.');
-    }
-  };
+  }, [tz, todayKey, reconcileDayRollover]);
 
   const handleRescheduleMissed = async () => {
     const courseIds = Array.from(new Set(missedYesterday.tasks.map((t) => t.course.id)));
@@ -264,20 +220,14 @@ export default function TodayScreen() {
               key={habit.id}
               habit={habit}
               log={logsByKey.get(`${habit.id}_${selectedDate}`)}
+              isPast={selectedDate < todayKey}
+              isFuture={selectedDate > todayKey}
               theme={theme}
               scaleFactor={scaleFactor}
-              onToggleComplete={() => void toggleHabitComplete(habit, selectedDate)}
+              onCompleted={() => void toggleHabitComplete(habit, selectedDate)}
+              onPartial={() => void markHabitPartial(habit, selectedDate)}
               onSkip={() => void skipHabit(habit, selectedDate)}
-              onLogValue={(val) => void logHabitProgress(habit, selectedDate, val, 'manual')}
               onEdit={() => router.push({ pathname: '/habit-modal', params: { id: habit.id } })}
-              onSyncLeetCode={
-                habit.type === 'leetcode' ? () => void handleLeetCodeCheck(habit.id) : undefined
-              }
-              onSyncSteps={
-                habit.type === 'walking' && selectedDate === todayKey
-                  ? () => void handleSyncSteps(habit.id)
-                  : undefined
-              }
             />
           ))
         )}
@@ -318,12 +268,17 @@ export default function TodayScreen() {
         ) : (
           courseTasksDue.map(({ course, task }) => {
             const done = Boolean(task.doneAt);
+            const pastDoneLocked =
+              Boolean(task.doneAt) && toLocalDateKeyInTimezone(tz, new Date(task.doneAt!)) < todayKey;
             return (
               <Pressable
                 key={task.id}
-                onPress={() => void toggleCourseTask(task.id, !done)}
+                onPress={() => {
+                  if (!pastDoneLocked) void toggleCourseTask(task.id, !done);
+                }}
+                disabled={pastDoneLocked}
                 accessibilityRole="checkbox"
-                accessibilityState={{ checked: done }}
+                accessibilityState={{ checked: done, disabled: pastDoneLocked }}
                 style={[
                   styles.taskCard,
                   {
@@ -363,7 +318,7 @@ export default function TodayScreen() {
           })
         )}
 
-        <View style={{ height: 100 }} />
+        <View style={{ height: 120 + insets.bottom }} />
       </ScrollView>
 
       <UndoToast

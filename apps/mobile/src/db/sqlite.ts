@@ -1,13 +1,30 @@
 import * as SQLite from 'expo-sqlite';
-import type {
-  Course,
-  CourseDraft,
-  CourseTask,
-  Habit,
-  HabitLog,
-  SyncMutation,
-  UserProfile,
+import {
+  isHabitLogMutationAllowed,
+  migrateHabitLogStatus,
+  toLocalDateKeyInTimezone,
+  type Course,
+  type CourseDraft,
+  type CourseTask,
+  type Habit,
+  type HabitLog,
+  type SyncMutation,
+  type UserProfile,
 } from '@cadence/shared';
+
+async function getProfileTimezone(db: SQLite.SQLiteDatabase): Promise<string> {
+  const row = await db.getFirstAsync<{ value: string }>(
+    'SELECT value FROM kv_store WHERE key = ?',
+    'profile',
+  );
+  if (!row) return 'UTC';
+  try {
+    const profile = JSON.parse(row.value) as UserProfile;
+    return profile.timezone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -65,10 +82,25 @@ export const localDb = {
 
     const kv = new Map(kvRows.map((r) => [r.key, r.value]));
     const profileRaw = kv.get('profile');
+    const parsedHabits = habitRows.map((r) => JSON.parse(r.json) as Habit);
+    const targetByHabit = new Map(parsedHabits.map((h) => [h.id, h.target]));
+    const parsedLogs = logRows.map((r) => JSON.parse(r.json) as HabitLog);
+    const migratedLogs: HabitLog[] = [];
+    for (const l of parsedLogs) {
+      const migrated = migrateHabitLogStatus(l, targetByHabit.get(l.habitId) ?? 1);
+      migratedLogs.push(migrated);
+      if (migrated !== l) {
+        await db.runAsync(
+          'INSERT OR REPLACE INTO habit_logs (id, json) VALUES (?, ?)',
+          migrated.id,
+          JSON.stringify(migrated),
+        );
+      }
+    }
     return {
       profile: profileRaw ? (JSON.parse(profileRaw) as UserProfile) : null,
-      habits: habitRows.map((r) => JSON.parse(r.json) as Habit),
-      logs: logRows.map((r) => JSON.parse(r.json) as HabitLog),
+      habits: parsedHabits,
+      logs: migratedLogs,
       courses: courseRows.map((r) => JSON.parse(r.json) as Course),
       outbox: outboxRows.map((r) => JSON.parse(r.json) as SyncMutation),
       lastSyncAt: kv.get('lastSyncAt') ?? null,
@@ -144,17 +176,34 @@ export const localDb = {
 
   async upsertHabitLog(log: HabitLog): Promise<void> {
     const db = await getDb();
+    const tz = await getProfileTimezone(db);
+    if (!isHabitLogMutationAllowed(log.localDate, new Date().toISOString(), tz, log.status)) {
+      throw new Error('Day is locked after midnight');
+    }
     await db.runAsync('INSERT OR REPLACE INTO habit_logs (id, json) VALUES (?, ?)', log.id, JSON.stringify(log));
   },
 
   async deleteHabitLog(id: string): Promise<void> {
     const db = await getDb();
+    const existingRow = await db.getFirstAsync<{ json: string }>('SELECT json FROM habit_logs WHERE id = ?', id);
+    if (existingRow) {
+      const existing = JSON.parse(existingRow.json) as HabitLog;
+      const tz = await getProfileTimezone(db);
+      if (!isHabitLogMutationAllowed(existing.localDate, new Date().toISOString(), tz)) {
+        throw new Error('Day is locked after midnight');
+      }
+    }
     await db.runAsync('DELETE FROM habit_logs WHERE id = ?', id);
   },
 
   async upsertCourse(course: Course): Promise<void> {
     const db = await getDb();
     await db.runAsync('INSERT OR REPLACE INTO courses (id, json) VALUES (?, ?)', course.id, JSON.stringify(course));
+  },
+
+  async deleteCourse(courseId: string): Promise<void> {
+    const db = await getDb();
+    await db.runAsync('DELETE FROM courses WHERE id = ?', courseId);
   },
 
   async replaceCourses(courses: Course[]): Promise<void> {
@@ -202,12 +251,23 @@ export const localDb = {
 
   async updateCourseTask(taskId: string, patch: Partial<CourseTask>): Promise<void> {
     const db = await getDb();
+    const tz = await getProfileTimezone(db);
+    const todayKey = toLocalDateKeyInTimezone(tz);
     const rows = await db.getAllAsync<{ id: string; json: string }>('SELECT id, json FROM courses');
     for (const row of rows) {
       const course = JSON.parse(row.json) as Course;
       const idx = course.tasks.findIndex((t) => t.id === taskId);
       if (idx !== -1) {
-        course.tasks[idx] = { ...course.tasks[idx], ...patch };
+        const existing = course.tasks[idx];
+        if (
+          existing.doneAt &&
+          patch.doneAt !== undefined &&
+          patch.doneAt !== existing.doneAt &&
+          toLocalDateKeyInTimezone(tz, new Date(existing.doneAt)) < todayKey
+        ) {
+          throw new Error('Past completions cannot be changed');
+        }
+        course.tasks[idx] = { ...existing, ...patch };
         await db.runAsync('INSERT OR REPLACE INTO courses (id, json) VALUES (?, ?)', course.id, JSON.stringify(course));
         break;
       }

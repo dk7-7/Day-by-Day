@@ -1,12 +1,13 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
   computeCourseProgress,
   computeDailyCourseMinutes,
   toLocalDateKeyInTimezone,
+  type Course,
 } from '@cadence/shared';
 import { localDb } from '../../src/db/sqlite';
 import { useAppStore } from '../../src/store/useAppStore';
@@ -14,10 +15,12 @@ import { getTextScaleFactor, useAppTheme } from '../../src/theme';
 
 export default function CoursesScreen() {
   const router = useRouter();
-  const { courses, profile } = useAppStore();
+  const insets = useSafeAreaInsets();
+  const { courses, profile, removeCourse } = useAppStore();
   const theme = useAppTheme(profile?.theme);
   const scaleFactor = getTextScaleFactor(profile?.textScale);
   const [hasDraft, setHasDraft] = useState(false);
+  const [menuCourse, setMenuCourse] = useState<Course | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -28,9 +31,32 @@ export default function CoursesScreen() {
   );
 
   const todayKey = toLocalDateKeyInTimezone(profile?.timezone || 'UTC');
-  const budgetUsage = useMemo(() => computeDailyCourseMinutes(courses, todayKey), [courses, todayKey]);
+  const activeCourses = useMemo(
+    () => courses.filter((c) => c.status !== 'archived'),
+    [courses],
+  );
+  const budgetUsage = useMemo(
+    () => computeDailyCourseMinutes(activeCourses, todayKey),
+    [activeCourses, todayKey],
+  );
   const budget = profile?.dailyStudyBudgetMinutes ?? 60;
   const overBudget = budgetUsage.totalMinutes > budget;
+
+  const confirmDelete = (course: Course) => {
+    setMenuCourse(null);
+    Alert.alert(
+      'Delete course',
+      `Delete "${course.title}"? This removes all its to-dos and cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => void removeCourse(course.id),
+        },
+      ],
+    );
+  };
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right']}>
@@ -69,7 +95,7 @@ export default function CoursesScreen() {
           </Pressable>
         </View>
 
-        {courses.length === 0 ? (
+        {activeCourses.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={[styles.emptyIcon, { backgroundColor: theme.primarySoft }]}>
               <Ionicons name="book-outline" size={28} color={theme.primary} />
@@ -95,7 +121,7 @@ export default function CoursesScreen() {
             </Pressable>
           </View>
         ) : (
-          courses.map((course) => {
+          activeCourses.map((course) => {
             const stats = computeCourseProgress(course);
             const isDone = stats.percent >= 100;
             return (
@@ -144,6 +170,14 @@ export default function CoursesScreen() {
                       {stats.percent}%
                     </Text>
                   </View>
+                  <Pressable
+                    onPress={() => setMenuCourse(course)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`More options for ${course.title}`}
+                    style={styles.menuBtn}
+                  >
+                    <Ionicons name="ellipsis-vertical" size={18} color={theme.textMuted} />
+                  </Pressable>
                 </View>
 
                 <View style={[styles.barTrack, { backgroundColor: theme.cardMuted }]}>
@@ -180,8 +214,43 @@ export default function CoursesScreen() {
           })
         )}
 
-        <View style={{ height: 96 }} />
+        <View style={{ height: 120 + insets.bottom }} />
       </ScrollView>
+
+      <Modal
+        visible={Boolean(menuCourse)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuCourse(null)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setMenuCourse(null)}>
+          <View style={[styles.menuSheet, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.text, marginBottom: 4 }}>
+              {menuCourse?.title}
+            </Text>
+            <Pressable
+              onPress={() => {
+                const c = menuCourse;
+                setMenuCourse(null);
+                if (c) router.push({ pathname: '/create-course', params: { id: c.id } });
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <Ionicons name="create-outline" size={20} color={theme.primary} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.text }}>Edit</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                if (menuCourse) confirmDelete(menuCourse);
+              }}
+              style={styles.menuRow}
+            >
+              <Ionicons name="trash-outline" size={20} color={theme.danger} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.danger }}>Delete</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -225,10 +294,30 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
   },
-  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   courseIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   pctBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  menuBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   barTrack: { height: 8, borderRadius: 4, overflow: 'hidden' },
   barFill: { height: 8, borderRadius: 4 },
   cardFooter: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+    padding: 16,
+  },
+  menuSheet: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 18,
+    gap: 4,
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 50,
+    borderBottomWidth: 1,
+  },
 });

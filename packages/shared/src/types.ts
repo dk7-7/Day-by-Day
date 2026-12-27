@@ -1,6 +1,6 @@
 export type HabitType = 'walking' | 'workout' | 'aptitude' | 'leetcode' | 'custom';
 
-export type LogStatus = 'completed' | 'skipped' | 'partial' | 'pending';
+export type LogStatus = 'completed' | 'skipped' | 'partial' | 'pending' | 'missed';
 
 export type LogSource = 'manual' | 'pedometer' | 'health_connect' | 'timer' | 'leetcode';
 
@@ -181,6 +181,14 @@ export type SyncMutation =
         startDate?: string;
         status?: CourseStatus;
       };
+    }
+  | {
+      mutationId: string;
+      entity: 'course';
+      action: 'delete';
+      clientUpdatedAt: string;
+      baseUpdatedAt?: string;
+      payload: { id: string };
     }
   | {
       mutationId: string;

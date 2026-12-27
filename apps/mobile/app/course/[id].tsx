@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -19,6 +19,7 @@ export default function CourseDetailScreen() {
 
   const course = courses.find((c) => c.id === id);
   const [expandedWeek, setExpandedWeek] = useState<number>(1);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
 
   const weeks = useMemo(() => (course ? groupTasksByWeek(course.tasks) : []), [course]);
@@ -26,7 +27,7 @@ export default function CourseDetailScreen() {
 
   if (!course || !stats) {
     return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom', 'left', 'right']}>
         <View style={{ padding: 20 }}>
           <Text style={{ color: theme.text, fontSize: 16 }}>Course not found.</Text>
           <Pressable onPress={() => router.back()} style={{ marginTop: 12 }}>
@@ -45,9 +46,23 @@ export default function CourseDetailScreen() {
     setBanner(count > 0 ? `Shifted ${count} unfinished task(s) starting today.` : 'No overdue tasks to shift.');
   };
 
-  const handleDelete = async () => {
-    await removeCourse(course.id);
-    router.replace('/(tabs)/courses');
+  const confirmDelete = () => {
+    setMenuOpen(false);
+    Alert.alert(
+      'Delete course',
+      `Delete "${course.title}"? This removes all its to-dos and cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await removeCourse(course.id);
+            router.replace('/(tabs)/courses');
+          },
+        },
+      ],
+    );
   };
 
   return (
@@ -61,14 +76,12 @@ export default function CourseDetailScreen() {
             {course.title}
           </Text>
           <Pressable
-            onPress={() => router.push({ pathname: '/create-course', params: { id: course.id } })}
-            accessibilityLabel="Edit course"
+            onPress={() => setMenuOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`Course options for ${course.title}`}
             style={styles.backBtn}
           >
-            <Ionicons name="create-outline" size={20} color={theme.primary} />
-          </Pressable>
-          <Pressable onPress={() => void handleDelete()} accessibilityLabel="Delete course" style={styles.backBtn}>
-            <Ionicons name="trash-outline" size={20} color={theme.danger} />
+            <Ionicons name="ellipsis-vertical" size={20} color={theme.text} />
           </Pressable>
         </View>
 
@@ -117,10 +130,17 @@ export default function CourseDetailScreen() {
               {open &&
                 tasks.map((task) => {
                   const done = Boolean(task.doneAt);
+                  const tz = profile?.timezone || 'UTC';
+                  const todayKey = toLocalDateKeyInTimezone(tz);
+                  const pastDoneLocked =
+                    Boolean(task.doneAt) && toLocalDateKeyInTimezone(tz, new Date(task.doneAt!)) < todayKey;
                   return (
                     <Pressable
                       key={task.id}
-                      onPress={() => void toggleCourseTask(task.id, !done)}
+                      onPress={() => {
+                        if (!pastDoneLocked) void toggleCourseTask(task.id, !done);
+                      }}
+                      disabled={pastDoneLocked}
                       style={[styles.taskRow, { borderTopColor: theme.border }]}
                     >
                       <View
@@ -155,6 +175,35 @@ export default function CourseDetailScreen() {
           );
         })}
       </ScrollView>
+
+      <Modal
+        visible={menuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setMenuOpen(false)}>
+          <View style={[styles.menuSheet, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.text, marginBottom: 4 }}>
+              {course.title}
+            </Text>
+            <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                router.push({ pathname: '/create-course', params: { id: course.id } });
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <Ionicons name="create-outline" size={20} color={theme.primary} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.text }}>Edit</Text>
+            </Pressable>
+            <Pressable onPress={confirmDelete} style={styles.menuRow}>
+              <Ionicons name="trash-outline" size={20} color={theme.danger} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.danger }}>Delete</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -183,5 +232,24 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+    padding: 16,
+  },
+  menuSheet: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 18,
+    gap: 4,
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 50,
+    borderBottomWidth: 1,
   },
 });

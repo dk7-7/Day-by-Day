@@ -139,6 +139,18 @@ export function registerCourseRoutes(app: FastifyInstance, repo: CadenceReposito
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.issues[0]?.message || 'Invalid task patch' });
     }
+    const [user, existing] = await Promise.all([
+      repo.getUserById(userId),
+      repo.getTaskById(userId, id),
+    ]);
+    if (!existing) return reply.status(404).send({ error: 'Task not found' });
+    if (existing.task.doneAt && parsed.data.doneAt !== undefined && parsed.data.doneAt !== existing.task.doneAt) {
+      const tz = user?.timezone || 'UTC';
+      const todayKey = toLocalDateKeyInTimezone(tz);
+      if (toLocalDateKeyInTimezone(tz, new Date(existing.task.doneAt)) < todayKey) {
+        return reply.status(403).send({ error: 'Past completions cannot be changed' });
+      }
+    }
     const task = await repo.patchTask(userId, id, parsed.data);
     if (!task) return reply.status(404).send({ error: 'Task not found' });
     return reply.send({ task });

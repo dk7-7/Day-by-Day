@@ -522,4 +522,199 @@ describe('Cadence Fastify API', () => {
       .logs.find((l: { habitId: string; localDate: string }) => l.habitId === 'h-orig' && l.localDate === '2026-12-27');
     expect(mergedLog.value).toBe(7500);
   });
+
+  it('preserves completed task dueDate on course startDate edit and syncs course deletes', async () => {
+    const { app, accessToken } = await setupTestApp();
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/courses',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        id: 'c-edit-1',
+        title: 'Algorithms',
+        level: 'beginner',
+        startDate: '2026-12-20',
+        days: 2,
+        minutesPerDay: 30,
+        tasks: [
+          {
+            id: 'ce-t1',
+            dayNumber: 1,
+            orderIndex: 0,
+            title: 'Done Day 1',
+            details: '',
+            estMinutes: 30,
+          },
+          {
+            id: 'ce-t2',
+            dayNumber: 2,
+            orderIndex: 0,
+            title: 'Pending Day 2',
+            details: '',
+            estMinutes: 30,
+          },
+        ],
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const doneRes = await app.inject({
+      method: 'PATCH',
+      url: '/tasks/ce-t1',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { doneAt: '2026-12-20T10:00:00.000Z' },
+    });
+    expect(doneRes.statusCode).toBe(200);
+    const beforeDeleteTime = new Date(Date.now() - 1000).toISOString();
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/courses/c-edit-1',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        title: 'Algorithms II',
+        startDate: '2026-12-25',
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    const updatedTasks = patchRes.json().course.tasks as Array<{ id: string; dueDate: string; doneAt: string | null }>;
+    expect(updatedTasks.find((t) => t.id === 'ce-t1')?.dueDate).toBe('2026-12-20');
+    expect(updatedTasks.find((t) => t.id === 'ce-t1')?.doneAt).toBe('2026-12-20T10:00:00.000Z');
+    expect(updatedTasks.find((t) => t.id === 'ce-t2')?.dueDate).toBe('2026-12-26');
+
+    const delSync = await app.inject({
+      method: 'POST',
+      url: '/sync',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        since: beforeDeleteTime,
+        mutations: [
+          {
+            mutationId: 'mut-course-del-1',
+            entity: 'course',
+            action: 'delete',
+            clientUpdatedAt: new Date().toISOString(),
+            payload: { id: 'c-edit-1' },
+          },
+        ],
+      },
+    });
+    expect(delSync.statusCode).toBe(200);
+    expect(delSync.json().appliedIds).toContain('mut-course-del-1');
+    expect(delSync.json().deletions.courses).toContain('c-edit-1');
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/courses',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(listRes.json().courses).toHaveLength(0);
+  });
+
+  it('accepts pre-midnight offline habit sync, rejects post-midnight edits, and locks past course completions', async () => {
+    const { app, accessToken } = await setupTestApp();
+
+    await app.inject({
+      method: 'PATCH',
+      url: '/me',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { timezone: 'Asia/Kolkata' },
+    });
+
+    await app.inject({
+      method: 'POST',
+      url: '/habits',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        id: 'h-midnight',
+        name: 'Reading',
+        type: 'custom',
+        target: 20,
+        unit: 'minutes',
+        repeatDays: [0, 1, 2, 3, 4, 5, 6],
+        reminderTime: '20:00',
+        reminderEnabled: true,
+      },
+    });
+
+    const syncRes = await app.inject({
+      method: 'POST',
+      url: '/sync',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        mutations: [
+          {
+            mutationId: 'mut-before-midnight',
+            entity: 'habit_log',
+            action: 'upsert',
+            // 2026-12-26 23:50 Asia/Kolkata
+            clientUpdatedAt: '2026-12-26T18:20:00.000Z',
+            payload: {
+              id: 'h-midnight_2026-12-26',
+              habitId: 'h-midnight',
+              localDate: '2026-12-26',
+              value: 10,
+              status: 'partial',
+              source: 'manual',
+              updatedAt: '2026-12-26T18:20:00.000Z',
+            },
+          },
+          {
+            mutationId: 'mut-after-midnight',
+            entity: 'habit_log',
+            action: 'upsert',
+            // 2026-12-27 00:10 Asia/Kolkata (past midnight for 2026-12-26)
+            clientUpdatedAt: '2026-12-26T18:40:00.000Z',
+            payload: {
+              id: 'h-midnight_2026-12-26',
+              habitId: 'h-midnight',
+              localDate: '2026-12-26',
+              value: 20,
+              status: 'completed',
+              source: 'manual',
+              updatedAt: '2026-12-26T18:40:00.000Z',
+            },
+          },
+        ],
+      },
+    });
+    expect(syncRes.statusCode).toBe(200);
+    expect(syncRes.json().appliedIds).toContain('mut-before-midnight');
+    expect(syncRes.json().skippedIds).toContain('mut-after-midnight');
+    const savedLog = syncRes
+      .json()
+      .logs.find((l: { id: string }) => l.id === 'h-midnight_2026-12-26');
+    expect(savedLog?.status).toBe('partial');
+
+    // Past course task completion cannot be un-completed
+    await app.inject({
+      method: 'POST',
+      url: '/courses',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        id: 'c-lock-1',
+        title: 'Lock Test',
+        level: 'beginner',
+        startDate: '2026-12-20',
+        days: 1,
+        minutesPerDay: 20,
+        tasks: [
+          { id: 't-lock-1', dayNumber: 1, orderIndex: 0, title: 'Old Done', details: '', estMinutes: 20 },
+        ],
+      },
+    });
+    await app.inject({
+      method: 'PATCH',
+      url: '/tasks/t-lock-1',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { doneAt: '2026-12-20T10:00:00.000Z' },
+    });
+    const unlockRes = await app.inject({
+      method: 'PATCH',
+      url: '/tasks/t-lock-1',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { doneAt: null },
+    });
+    expect(unlockRes.statusCode).toBe(403);
+  });
 });

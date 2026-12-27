@@ -2,7 +2,9 @@ import {
   addDays,
   findArchivedHabitByName,
   findDuplicateActiveHabit,
+  isHabitLogMutationAllowed,
   makeLogId,
+  toLocalDateKeyInTimezone,
   type Course,
   type CourseLevel,
   type CourseStatus,
@@ -210,6 +212,7 @@ export class InMemoryRepository implements CadenceRepository {
     Object.assign(c, patch, { updatedAt: new Date().toISOString() });
     if (patch.startDate && patch.startDate !== prevStart) {
       for (const t of c.tasks) {
+        if (t.doneAt) continue;
         t.dueDate = addDays(patch.startDate, t.dayNumber - 1);
         t.updatedAt = c.updatedAt;
       }
@@ -335,6 +338,9 @@ export class InMemoryRepository implements CadenceRepository {
     const appliedIds: string[] = [];
     const skippedIds: string[] = [];
     const serverNowIso = new Date().toISOString();
+    const user = await this.getUserById(userId);
+    const tz = user?.timezone || 'UTC';
+    const todayKey = toLocalDateKeyInTimezone(tz);
     const clampTs = (ts: string) => (ts > serverNowIso ? serverNowIso : ts);
     const mergedHabitIds = new Map<string, string>();
 
@@ -386,6 +392,17 @@ export class InMemoryRepository implements CadenceRepository {
           await this.upsertHabit(userId, { ...m.payload, updatedAt: serverNowIso });
         }
       } else if (m.entity === 'habit_log') {
+        if (
+          !isHabitLogMutationAllowed(
+            m.payload.localDate,
+            m.clientUpdatedAt,
+            tz,
+            m.action === 'upsert' ? m.payload.status : undefined,
+          )
+        ) {
+          skippedIds.push(m.mutationId);
+          continue;
+        }
         const targetHabitId = mergedHabitIds.get(m.payload.habitId) ?? m.payload.habitId;
         const targetLogId = makeLogId(targetHabitId, m.payload.localDate);
         if (m.action === 'delete') {
@@ -420,12 +437,23 @@ export class InMemoryRepository implements CadenceRepository {
           if (existing && canOverwrite(existing.updatedAt)) {
             await this.updateCourse(userId, m.payload.id, m.payload);
           }
+        } else if (m.action === 'delete') {
+          await this.deleteCourse(userId, m.payload.id);
         }
       } else if (m.entity === 'course_task') {
         if (m.action === 'upsert') {
           await this.upsertCourseTask(userId, { ...m.payload, updatedAt: serverNowIso });
         } else if (m.action === 'patch') {
           const existing = await this.getTaskById(userId, m.payload.id);
+          const pastDoneLocked =
+            existing?.task.doneAt &&
+            toLocalDateKeyInTimezone(tz, new Date(existing.task.doneAt)) < todayKey &&
+            m.payload.doneAt !== undefined &&
+            m.payload.doneAt !== existing.task.doneAt;
+          if (pastDoneLocked) {
+            skippedIds.push(m.mutationId);
+            continue;
+          }
           if (existing && canOverwrite(existing.task.updatedAt)) {
             await this.patchTask(userId, m.payload.id, m.payload);
           }

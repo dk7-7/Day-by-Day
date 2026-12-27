@@ -1,14 +1,15 @@
 import { create } from 'zustand';
 import {
+  addDays,
   findArchivedHabitByName,
   findDuplicateActiveHabit,
+  getHabitsDueOnDate,
   makeLogId,
   toDateKey,
   toLocalDateKeyInTimezone,
   type Course,
   type Habit,
   type HabitLog,
-  type LogSource,
   type SyncMutation,
   type UserProfile,
 } from '@cadence/shared';
@@ -46,13 +47,14 @@ interface AppState {
   upsertHabit: (habit: Omit<Habit, 'userId'>) => Promise<Habit>;
   removeHabit: (habitId: string) => Promise<void>;
   toggleHabitComplete: (habit: Habit, dateKey: string) => Promise<void>;
+  markHabitPartial: (habit: Habit, dateKey: string) => Promise<void>;
   skipHabit: (habit: Habit, dateKey: string) => Promise<void>;
-  logHabitProgress: (
+  setHabitStatus: (
     habit: Habit,
     dateKey: string,
-    value: number,
-    source?: LogSource,
+    nextStatus: 'completed' | 'partial' | 'skipped' | 'pending',
   ) => Promise<void>;
+  reconcileDayRollover: () => Promise<void>;
   updateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   saveCourse: (courseInput: Omit<Course, 'userId'>) => Promise<Course>;
   toggleCourseTask: (taskId: string, completed: boolean) => Promise<void>;
@@ -120,6 +122,8 @@ export const useAppStore = create<AppState>((set, get) => {
         outboxCount: snapshot.outbox.length,
         selectedDate: todayKey,
       });
+
+      await get().reconcileDayRollover();
 
       if (hasSession) {
         await get().flushSync();
@@ -247,50 +251,19 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
 
-    async toggleHabitComplete(habit, dateKey) {
+    async setHabitStatus(habit, dateKey, nextStatus) {
+      const tz = get().profile?.timezone || 'UTC';
+      const todayKey = toLocalDateKeyInTimezone(tz);
+      if (dateKey !== todayKey) {
+        throw new Error('Day is locked after midnight');
+      }
+
       const logId = makeLogId(habit.id, dateKey);
       const prev = get().logs.find((l) => l.id === logId);
       const now = new Date().toISOString();
       const userId = get().profile?.id || 'local';
 
-      if (prev?.status === 'completed') {
-        await localDb.deleteHabitLog(logId);
-        set({ logs: get().logs.filter((l) => l.id !== logId) });
-        scheduleUndo(`Undid ${habit.name}`, async () => {
-          await localDb.upsertHabitLog(prev);
-          set({ logs: [...get().logs.filter((l) => l.id !== logId), prev] });
-          await enqueueAndFlush({
-            mutationId: makeMutationId(),
-            entity: 'habit_log',
-            action: 'upsert',
-            clientUpdatedAt: new Date().toISOString(),
-            payload: prev,
-          });
-        });
-        await enqueueAndFlush({
-          mutationId: makeMutationId(),
-          entity: 'habit_log',
-          action: 'delete',
-          clientUpdatedAt: now,
-          payload: { id: logId, habitId: habit.id, localDate: dateKey },
-        });
-        return;
-      }
-
-      const nextLog: HabitLog = {
-        id: logId,
-        userId,
-        habitId: habit.id,
-        localDate: dateKey,
-        value: habit.target,
-        status: 'completed',
-        source: 'manual',
-        updatedAt: now,
-      };
-      await localDb.upsertHabitLog(nextLog);
-      set({ logs: [...get().logs.filter((l) => l.id !== logId), nextLog] });
-
-      scheduleUndo(`Completed ${habit.name}`, async () => {
+      const revertToPrev = async () => {
         if (prev) {
           await localDb.upsertHabitLog(prev);
           set({ logs: [...get().logs.filter((l) => l.id !== logId), prev] });
@@ -312,45 +285,51 @@ export const useAppStore = create<AppState>((set, get) => {
             payload: { id: logId, habitId: habit.id, localDate: dateKey },
           });
         }
-      });
+      };
 
-      await enqueueAndFlush({
-        mutationId: makeMutationId(),
-        entity: 'habit_log',
-        action: 'upsert',
-        clientUpdatedAt: now,
-        payload: nextLog,
-      });
-    },
+      if (nextStatus === 'pending') {
+        await localDb.deleteHabitLog(logId);
+        set({ logs: get().logs.filter((l) => l.id !== logId) });
+        if (prev) {
+          scheduleUndo(`Undid ${habit.name}`, revertToPrev);
+        }
+        await enqueueAndFlush({
+          mutationId: makeMutationId(),
+          entity: 'habit_log',
+          action: 'delete',
+          clientUpdatedAt: now,
+          payload: { id: logId, habitId: habit.id, localDate: dateKey },
+        });
+        return;
+      }
 
-    async skipHabit(habit, dateKey) {
-      const logId = makeLogId(habit.id, dateKey);
-      const prev = get().logs.find((l) => l.id === logId);
-      const now = new Date().toISOString();
-      const userId = get().profile?.id || 'local';
+      const value =
+        nextStatus === 'completed'
+          ? habit.target
+          : nextStatus === 'partial'
+            ? Math.max(1, Math.round(habit.target / 2))
+            : 0;
 
       const nextLog: HabitLog = {
         id: logId,
         userId,
         habitId: habit.id,
         localDate: dateKey,
-        value: prev?.value ?? 0,
-        status: 'skipped',
+        value,
+        status: nextStatus,
         source: 'manual',
         updatedAt: now,
       };
       await localDb.upsertHabitLog(nextLog);
       set({ logs: [...get().logs.filter((l) => l.id !== logId), nextLog] });
 
-      scheduleUndo(`Skipped ${habit.name}`, async () => {
-        if (prev) {
-          await localDb.upsertHabitLog(prev);
-          set({ logs: [...get().logs.filter((l) => l.id !== logId), prev] });
-        } else {
-          await localDb.deleteHabitLog(logId);
-          set({ logs: get().logs.filter((l) => l.id !== logId) });
-        }
-      });
+      const label =
+        nextStatus === 'completed'
+          ? `Completed ${habit.name}`
+          : nextStatus === 'partial'
+            ? `Marked ${habit.name} partial`
+            : `Skipped ${habit.name}`;
+      scheduleUndo(label, revertToPrev);
 
       await enqueueAndFlush({
         mutationId: makeMutationId(),
@@ -361,33 +340,76 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
 
-    async logHabitProgress(habit, dateKey, value, source = 'manual') {
+    async toggleHabitComplete(habit, dateKey) {
       const logId = makeLogId(habit.id, dateKey);
-      const now = new Date().toISOString();
+      const prev = get().logs.find((l) => l.id === logId);
+      await get().setHabitStatus(habit, dateKey, prev?.status === 'completed' ? 'pending' : 'completed');
+    },
+
+    async markHabitPartial(habit, dateKey) {
+      const logId = makeLogId(habit.id, dateKey);
+      const prev = get().logs.find((l) => l.id === logId);
+      await get().setHabitStatus(habit, dateKey, prev?.status === 'partial' ? 'pending' : 'partial');
+    },
+
+    async skipHabit(habit, dateKey) {
+      const logId = makeLogId(habit.id, dateKey);
+      const prev = get().logs.find((l) => l.id === logId);
+      await get().setHabitStatus(habit, dateKey, prev?.status === 'skipped' ? 'pending' : 'skipped');
+    },
+
+    async reconcileDayRollover() {
+      const tz = get().profile?.timezone || 'UTC';
+      const todayKey = toLocalDateKeyInTimezone(tz);
+      if (get().selectedDate < todayKey) {
+        set({ selectedDate: todayKey });
+      }
+
+      const activeHabits = get().habits.filter((h) => !h.archived);
+      if (activeHabits.length === 0) return;
+
       const userId = get().profile?.id || 'local';
-      const safeValue = Math.max(0, Math.round(value));
-      const status = safeValue >= habit.target ? 'completed' : 'partial';
+      const existingById = new Map(get().logs.map((l) => [l.id, l]));
+      const newlyMissed: HabitLog[] = [];
+      const now = new Date().toISOString();
 
-      const nextLog: HabitLog = {
-        id: logId,
-        userId,
-        habitId: habit.id,
-        localDate: dateKey,
-        value: safeValue,
-        status,
-        source,
-        updatedAt: now,
-      };
-      await localDb.upsertHabitLog(nextLog);
-      set({ logs: [...get().logs.filter((l) => l.id !== logId), nextLog] });
+      for (let d = 1; d <= 7; d++) {
+        const pastKey = addDays(todayKey, -d);
+        const due = getHabitsDueOnDate(activeHabits, pastKey);
+        for (const h of due) {
+          const createdKey = h.createdAt ? toLocalDateKeyInTimezone(tz, new Date(h.createdAt)) : pastKey;
+          if (pastKey < createdKey) continue;
+          const logId = makeLogId(h.id, pastKey);
+          if (existingById.has(logId)) continue;
+          const missedLog: HabitLog = {
+            id: logId,
+            userId,
+            habitId: h.id,
+            localDate: pastKey,
+            value: 0,
+            status: 'missed',
+            source: 'manual',
+            updatedAt: now,
+          };
+          await localDb.upsertHabitLog(missedLog);
+          await localDb.enqueueOutbox({
+            mutationId: makeMutationId(),
+            entity: 'habit_log',
+            action: 'upsert',
+            clientUpdatedAt: now,
+            payload: missedLog,
+          });
+          newlyMissed.push(missedLog);
+        }
+      }
 
-      await enqueueAndFlush({
-        mutationId: makeMutationId(),
-        entity: 'habit_log',
-        action: 'upsert',
-        clientUpdatedAt: now,
-        payload: nextLog,
-      });
+      if (newlyMissed.length > 0) {
+        const snapshot = await localDb.loadSnapshot();
+        set({
+          logs: [...get().logs, ...newlyMissed],
+          outboxCount: snapshot.outbox.length,
+        });
+      }
     },
 
     async updateProfile(patch) {
@@ -426,6 +448,18 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     async toggleCourseTask(taskId, completed) {
+      const tz = get().profile?.timezone || 'UTC';
+      const todayKey = toLocalDateKeyInTimezone(tz);
+      const existingTask = get()
+        .courses.flatMap((c) => c.tasks)
+        .find((t) => t.id === taskId);
+      if (
+        existingTask?.doneAt &&
+        toLocalDateKeyInTimezone(tz, new Date(existingTask.doneAt)) < todayKey
+      ) {
+        throw new Error('Past completions cannot be changed');
+      }
+
       const now = new Date().toISOString();
       const doneAt = completed ? now : null;
       await localDb.updateCourseTask(taskId, { doneAt, updatedAt: now });
@@ -454,10 +488,17 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     async removeCourse(courseId) {
-      await api.deleteCourse(courseId);
-      const next = get().courses.filter((c) => c.id !== courseId);
-      await localDb.replaceCourses(next);
-      set({ courses: next });
+      const now = new Date().toISOString();
+      await localDb.deleteCourse(courseId);
+      set({ courses: get().courses.filter((c) => c.id !== courseId) });
+
+      await enqueueAndFlush({
+        mutationId: makeMutationId(),
+        entity: 'course',
+        action: 'delete',
+        clientUpdatedAt: now,
+        payload: { id: courseId },
+      });
     },
 
     async flushSync() {
@@ -473,6 +514,9 @@ export const useAppStore = create<AppState>((set, get) => {
           await localDb.deleteHabitLog(deletedLogId);
         }
         await localDb.replaceCourses(res.courses);
+        for (const deletedCourseId of res.deletions?.courses ?? []) {
+          await localDb.deleteCourse(deletedCourseId);
+        }
         if (res.profile) {
           await localDb.saveProfile(res.profile);
         }

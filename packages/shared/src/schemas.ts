@@ -4,7 +4,7 @@ import { LIMITS } from './types.js';
 export const dateKeySchema = z.string().regex(LIMITS.DATE_PATTERN, 'Expected YYYY-MM-DD date');
 export const timeHHMMSchema = z.string().regex(LIMITS.TIME_PATTERN, 'Expected HH:MM 24-hour time');
 export const habitTypeSchema = z.enum(['walking', 'workout', 'aptitude', 'leetcode', 'custom']);
-export const logStatusSchema = z.enum(['completed', 'skipped', 'partial']);
+export const logStatusSchema = z.enum(['completed', 'skipped', 'partial', 'missed']);
 export const logSourceSchema = z.enum(['manual', 'pedometer', 'health_connect', 'timer', 'leetcode']);
 export const courseLevelSchema = z.enum(['beginner', 'intermediate', 'advanced']);
 export const courseStatusSchema = z.enum(['active', 'completed', 'archived']);
@@ -182,6 +182,14 @@ export const syncMutationSchema = z.union([
     clientUpdatedAt: z.string().min(1),
     baseUpdatedAt: z.string().optional(),
     payload: updateCourseSchema.extend({ id: z.string().min(1).max(80) }),
+  }),
+  z.object({
+    mutationId: z.string().min(1).max(100),
+    entity: z.literal('course'),
+    action: z.literal('delete'),
+    clientUpdatedAt: z.string().min(1),
+    baseUpdatedAt: z.string().optional(),
+    payload: z.object({ id: z.string().min(1).max(80) }),
   }),
   z.object({
     mutationId: z.string().min(1).max(100),

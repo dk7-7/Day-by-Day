@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppStore } from '../../src/store/useAppStore';
 import { useAppTheme } from '../../src/theme';
 
@@ -9,6 +10,7 @@ export default function TabsLayout() {
   const profile = useAppStore((s) => s.profile);
   const theme = useAppTheme(profile?.theme);
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -19,8 +21,8 @@ export default function TabsLayout() {
             backgroundColor: theme.card,
             borderTopColor: theme.border,
             borderTopWidth: 1,
-            height: 68,
-            paddingBottom: 10,
+            height: 64 + insets.bottom,
+            paddingBottom: Math.max(10, insets.bottom),
             paddingTop: 8,
             elevation: 8,
           },
@@ -53,7 +55,7 @@ export default function TabsLayout() {
         <Tabs.Screen
           name="progress"
           options={{
-            title: 'Progress',
+            title: 'Dashboard',
             tabBarIcon: ({ color, size }) => (
               <Ionicons name="stats-chart" size={size} color={typeof color === 'string' ? color : undefined} />
             ),
@@ -79,6 +81,7 @@ export default function TabsLayout() {
           {
             backgroundColor: theme.primary,
             shadowColor: theme.primary,
+            bottom: 80 + insets.bottom,
           },
         ]}
       >

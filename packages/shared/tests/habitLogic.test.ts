@@ -3,6 +3,7 @@ import {
   computeCourseProgress,
   computeDailyCourseMinutes,
   computeDailyProgress,
+  computeDashboardSummary,
   computeHabitStreak,
   computeHeatMap,
   computeOverallStreaks,
@@ -10,8 +11,11 @@ import {
   findArchivedHabitByName,
   findDuplicateActiveHabit,
   formatLogsAsCsv,
+  getHabitLogProgressPercent,
+  isHabitLogMutationAllowed,
   isTimeInQuietHours,
   makeLogId,
+  migrateHabitLogStatus,
   normalizeHabitName,
   parseBulkCourseTasks,
   rescheduleCourseTasks,
@@ -259,5 +263,171 @@ describe('habitLogic', () => {
     expect(findDuplicateActiveHabit(list, '  walking ', 'h1')).toBeUndefined();
     expect(findDuplicateActiveHabit(list, 'reading')).toBeUndefined();
     expect(findArchivedHabitByName(list, '  READING  ')?.id).toBe('h2');
+  });
+
+  it('computes dashboard summary excluding archived habits and courses and counting overdue tasks', () => {
+    const archivedHabit: Habit = { ...baseHabit, id: 'h-arch', name: 'Old Habit', archived: true };
+    const activeCourse: Course = {
+      id: 'c1',
+      userId: 'u1',
+      title: 'DSA Prep',
+      level: 'beginner',
+      startDate: '2026-12-25',
+      days: 3,
+      minutesPerDay: 45,
+      status: 'active',
+      tasks: [
+        {
+          id: 't1',
+          courseId: 'c1',
+          dayNumber: 1,
+          weekNumber: 1,
+          orderIndex: 0,
+          dueDate: '2026-12-25',
+          title: 'Overdue Task',
+          details: '',
+          estMinutes: 30,
+          kind: 'learn',
+          doneAt: null,
+          updatedAt: '2026-12-25T00:00:00Z',
+        },
+        {
+          id: 't2',
+          courseId: 'c1',
+          dayNumber: 2,
+          weekNumber: 1,
+          orderIndex: 0,
+          dueDate: '2026-12-26',
+          title: 'Finished Yesterday',
+          details: '',
+          estMinutes: 30,
+          kind: 'learn',
+          doneAt: '2026-12-26T10:00:00Z',
+          updatedAt: '2026-12-26T10:00:00Z',
+        },
+        {
+          id: 't3',
+          courseId: 'c1',
+          dayNumber: 3,
+          weekNumber: 1,
+          orderIndex: 0,
+          dueDate: '2026-12-27',
+          title: 'Today Task',
+          details: '',
+          estMinutes: 30,
+          kind: 'practice',
+          doneAt: null,
+          updatedAt: '2026-12-27T00:00:00Z',
+        },
+      ],
+      createdAt: '2026-12-25T00:00:00Z',
+      updatedAt: '2026-12-25T00:00:00Z',
+    };
+    const archivedCourse: Course = {
+      ...activeCourse,
+      id: 'c-arch',
+      title: 'Deleted Course',
+      status: 'archived',
+      tasks: [
+        {
+          ...activeCourse.tasks[0],
+          id: 't-arch',
+          courseId: 'c-arch',
+        },
+      ],
+    };
+    const logs = new Map<string, HabitLog>([
+      [
+        makeLogId('h1', '2026-12-27'),
+        {
+          id: makeLogId('h1', '2026-12-27'),
+          userId: 'u1',
+          habitId: 'h1',
+          localDate: '2026-12-27',
+          value: 6000,
+          status: 'completed',
+          source: 'manual',
+          updatedAt: '2026-12-27T08:00:00Z',
+        },
+      ],
+    ]);
+
+    const summary = computeDashboardSummary(
+      [baseHabit, archivedHabit],
+      [activeCourse, archivedCourse],
+      logs,
+      '2026-12-27',
+    );
+    expect(summary.todayHabitsDone).toBe(1);
+    expect(summary.todayHabitsTotal).toBe(1);
+    expect(summary.todayTasksDone).toBe(0);
+    expect(summary.todayTasksTotal).toBe(1);
+    expect(summary.overdueTasks.map((x) => x.task.id)).toEqual(['t1']);
+    expect(summary.activeCourses).toHaveLength(1);
+    expect(summary.activeCourses[0]).toMatchObject({
+      completed: 1,
+      total: 3,
+      percent: 33,
+      overdueCount: 1,
+    });
+    expect(summary.activeCourses[0].nextTask?.id).toBe('t1');
+  });
+
+  it('caps progress at 100%, counts partial as 0.5 without streak credit, migrates old logs, and checks midnight lock', () => {
+    expect(getHabitLogProgressPercent('pending')).toBe(0);
+    expect(getHabitLogProgressPercent('partial')).toBe(50);
+    expect(getHabitLogProgressPercent('completed')).toBe(100);
+    expect(getHabitLogProgressPercent('skipped')).toBe(0);
+    expect(getHabitLogProgressPercent('missed')).toBe(0);
+
+    const partialLogs = new Map<string, HabitLog>([
+      [
+        makeLogId('h1', '2026-12-27'),
+        {
+          id: makeLogId('h1', '2026-12-27'),
+          userId: 'u1',
+          habitId: 'h1',
+          localDate: '2026-12-27',
+          value: 3000,
+          status: 'partial',
+          source: 'manual',
+          updatedAt: '2026-12-27T10:00:00Z',
+        },
+      ],
+    ]);
+    const daily = computeDailyProgress([baseHabit], [], partialLogs, '2026-12-27');
+    expect(daily.completed).toBe(0.5);
+    expect(daily.percent).toBe(50);
+
+    // Partial does not count toward streak
+    const streak = computeHabitStreak(baseHabit, partialLogs, '2026-12-27', 14);
+    expect(streak.current).toBe(0);
+
+    // Migrate old numeric logs
+    const oldPartial = migrateHabitLogStatus(
+      {
+        id: 'h1_2026-12-26',
+        userId: 'u1',
+        habitId: 'h1',
+        localDate: '2026-12-26',
+        value: 1500,
+        status: 'pending',
+        source: 'manual',
+        updatedAt: '2026-12-26T10:00:00Z',
+      },
+      6000,
+    );
+    expect(oldPartial.status).toBe('partial');
+
+    const oldCompleted = migrateHabitLogStatus(
+      { ...oldPartial, value: 9000 },
+      6000,
+    );
+    expect(oldCompleted.status).toBe('completed');
+
+    // Midnight lock in Asia/Kolkata (+05:30): 18:20Z is 23:50 local (same day); 18:40Z is 00:10 next day
+    expect(isHabitLogMutationAllowed('2026-12-26', '2026-12-26T18:20:00.000Z', 'Asia/Kolkata')).toBe(true);
+    expect(isHabitLogMutationAllowed('2026-12-26', '2026-12-26T18:40:00.000Z', 'Asia/Kolkata')).toBe(false);
+    expect(isHabitLogMutationAllowed('2026-12-26', '2026-12-26T18:40:00.000Z', 'Asia/Kolkata', 'missed')).toBe(true);
   });
 });
