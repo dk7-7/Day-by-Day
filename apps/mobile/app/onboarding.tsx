@@ -47,7 +47,6 @@ export default function OnboardingScreen() {
   const [customName, setCustomName] = useState('');
   const [customTarget, setCustomTarget] = useState('15');
   const [customUnit, setCustomUnit] = useState('minutes');
-  const [devEmail, setDevEmail] = useState('demo@cadence.app');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,26 +71,12 @@ export default function OnboardingScreen() {
       const res = await GoogleSignin.signIn();
       const idToken = res.data?.idToken ?? '';
       if (!idToken) {
-        throw new Error('Google Sign-In requires EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID, or use Dev Sign-In below.');
+        throw new Error('Google Sign-In did not return an ID token.');
       }
       const user = await api.signInWithGoogle(idToken, tz);
       await setSessionUser(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDevSignIn = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-      const user = await api.signInWithGoogle(`dev:${devEmail.trim()}`, tz);
-      await setSessionUser(user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Dev sign-in failed');
     } finally {
       setLoading(false);
     }
@@ -180,28 +165,6 @@ export default function OnboardingScreen() {
                   <Text style={styles.primaryBtnText}>Continue with Google</Text>
                 )}
               </Pressable>
-
-              <Text style={[styles.devLabel, { color: theme.textMuted }]}>
-                Local dev sign-in (when ALLOW_DEV_AUTH_BYPASS=true):
-              </Text>
-              <View style={styles.row}>
-                <TextInput
-                  value={devEmail}
-                  onChangeText={setDevEmail}
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  placeholder="email@example.com"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-                />
-                <Pressable
-                  onPress={handleDevSignIn}
-                  disabled={loading}
-                  style={[styles.secondaryBtn, { backgroundColor: theme.cardMuted }]}
-                >
-                  <Text style={{ color: theme.text, fontWeight: '600' }}>Dev Sign In</Text>
-                </Pressable>
-              </View>
             </View>
           ) : (
             <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
