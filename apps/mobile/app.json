@@ -60,7 +60,7 @@
       "package": "com.dk77.daybyday",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0D1117"
+        "backgroundColor": "#00D1B2"
       },
       "permissions": [
         "android.permission.ACTIVITY_RECOGNITION",
