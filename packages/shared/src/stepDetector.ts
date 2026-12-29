@@ -3,7 +3,7 @@ import type { LogStatus } from './types.js';
 export const STEP_DETECTOR_CONFIG = {
   SAMPLE_HZ: 50,
   SAMPLE_INTERVAL_MS: 20,
-  GRAVITY_ALPHA: 0.9,
+  GRAVITY_ALPHA: 0.98,
   LOWPASS_CUTOFF_HZ: 3,
   MIN_PEAK_THRESHOLD_G: 0.1,
   ADAPTIVE_THRESHOLD_RATIO: 0.45,
@@ -56,6 +56,7 @@ export function createStepDetector(
   let initialized = false;
   let gravity = 1;
   let lastTimestampMs = 0;
+  let lp1 = 0;
   let filtered = 0;
   let prev1 = 0;
   let prev2 = 0;
@@ -72,6 +73,7 @@ export function createStepDetector(
     initialized = false;
     gravity = 1;
     lastTimestampMs = 0;
+    lp1 = 0;
     filtered = 0;
     prev1 = 0;
     prev2 = 0;
@@ -106,9 +108,10 @@ export function createStepDetector(
     gravity = cfg.GRAVITY_ALPHA * gravity + (1 - cfg.GRAVITY_ALPHA) * magnitude;
     const linear = magnitude - gravity;
 
-    // 2. Low-pass filter at ~3 Hz
+    // 2. Low-pass filter at ~3 Hz (2-stage RC to strongly attenuate > 6 Hz shaking)
     const lpAlpha = dtSec / (rc + dtSec);
-    const nextFiltered = filtered + lpAlpha * (linear - filtered);
+    lp1 = lp1 + lpAlpha * (linear - lp1);
+    const nextFiltered = filtered + lpAlpha * (lp1 - filtered);
 
     sampleCount += 1;
 
@@ -134,11 +137,7 @@ export function createStepDetector(
         } else {
           const intervalMs = peakTime - lastPeakTimestampMs;
           if (intervalMs < cfg.MIN_STEP_INTERVAL_MS) {
-            // Too fast (< 0.25 s): treat as shake/bounce and reset rhythm window
-            lastPeakTimestampMs = peakTime;
-            if (!rhythmConfirmed) {
-              pendingRhythmCount = 0;
-            }
+            // Too fast (< 0.25 s): ignore without moving lastPeakTimestampMs
           } else if (intervalMs <= cfg.MAX_STEP_INTERVAL_MS) {
             lastPeakTimestampMs = peakTime;
             if (rhythmConfirmed) {

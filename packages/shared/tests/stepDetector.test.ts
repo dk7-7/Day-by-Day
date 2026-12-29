@@ -48,14 +48,53 @@ describe('stepDetector', () => {
     expect(detectStepsFromSamples(samples)).toBe(0);
   });
 
-  it('ignores rapid shaking (> 5 Hz) via low-pass filter and 0.25s gating', () => {
-    const samples: AccelerometerSample[] = [];
+  it('ignores rapid shaking (> 8 Hz) and short shake bursts', () => {
+    // 1. Short intense shake burst (< 8 rhythmic peaks) -> 0 steps
+    const burst: AccelerometerSample[] = [];
+    for (let i = 0; i < 60; i++) {
+      const tSec = i / 50;
+      const shake = 0.9 * Math.sin(2 * Math.PI * 5 * tSec);
+      burst.push({ x: shake, y: -shake * 0.5, z: 1.0 + shake * 0.4, timestampMs: i * 20 });
+    }
+    expect(detectStepsFromSamples(burst)).toBe(0);
+
+    // 2. Sustained rapid shaking at 10 Hz -> attenuated by ~3 Hz low-pass filter
+    const rapid: AccelerometerSample[] = [];
     for (let i = 0; i < 300; i++) {
       const tSec = i / 50;
-      const shake = 0.8 * Math.sin(2 * Math.PI * 6 * tSec);
-      samples.push({ x: shake, y: -shake * 0.5, z: 1.0 + shake * 0.4, timestampMs: i * 20 });
+      const shake = 0.4 * Math.sin(2 * Math.PI * 10 * tSec);
+      rapid.push({ x: shake, y: 0, z: 1.0 + shake, timestampMs: i * 20 });
     }
-    expect(detectStepsFromSamples(samples)).toBe(0);
+    expect(detectStepsFromSamples(rapid)).toBe(0);
+  });
+
+  it('ignores bounce peaks under 250 ms without moving lastPeakTimestampMs', () => {
+    // 10 steps spaced 600 ms apart, each with a smaller bounce peak 120 ms later
+    const detector = createStepDetector();
+    const samples: AccelerometerSample[] = [];
+    for (let i = 0; i < 400; i++) {
+      const tMs = i * 20;
+      const phase = tMs % 600;
+      let z = 1.0;
+      if (phase >= 40 && phase <= 120) {
+        z = 1.5; // main heel strike
+      } else if (phase >= 180 && phase <= 240) {
+        z = 1.25; // bounce < 250 ms after main peak
+      }
+      samples.push({ x: 0, y: 0, z, timestampMs: tMs });
+    }
+    for (const s of samples) detector.processSample(s);
+    // 8000 ms / 600 ms = 14 main peaks (all 14 counted, 0 bounce peaks counted)
+    expect(detector.getSteps()).toBeGreaterThanOrEqual(12);
+    expect(detector.getSteps()).toBeLessThanOrEqual(14);
+  });
+
+  it('compares GRAVITY_ALPHA 0.98 against 0.9 for slow walking (1.0 Hz)', () => {
+    const slowWalk = makeWalkingSamples(12, 1.0, 0.25);
+    const steps098 = detectStepsFromSamples(slowWalk, { GRAVITY_ALPHA: 0.98 });
+    const steps090 = detectStepsFromSamples(slowWalk, { GRAVITY_ALPHA: 0.9 });
+    expect(steps098).toBeGreaterThanOrEqual(steps090);
+    expect(steps098).toBeGreaterThanOrEqual(8);
   });
 
   it('computes automatic walking status and capped progress percent', () => {

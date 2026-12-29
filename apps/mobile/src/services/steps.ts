@@ -2,10 +2,12 @@ import { Accelerometer } from 'expo-sensors';
 import {
   createStepDetector,
   STEP_DETECTOR_CONFIG,
+  toLocalDateKeyInTimezone,
   type LogSource,
 } from '@cadence/shared';
 import {
   addNativeStepCountListener,
+  clearNativeStepData,
   getNativeStepPermissions,
   getStoredNativeDailySteps,
   isNativeStepCounterAvailable,
@@ -33,6 +35,7 @@ export interface WalkingStepTrackerOptions {
 }
 
 export {
+  clearNativeStepData,
   getStoredNativeDailySteps,
   stopNativeStepTracking,
   updateNativeStepTarget,
@@ -107,8 +110,10 @@ export async function startWalkingStepTracker(
       return stopForegroundListeners;
     }
 
-    const baseSaved =
+    let baseSaved =
       options.initialSource === 'accelerometer' ? Math.max(0, options.initialSteps) : 0;
+    let activeDateKey = options.todayKey;
+    let sensorWallOffsetMs: number | null = null;
     const detector = createStepDetector();
     let lastEmittedSessionSteps = 0;
 
@@ -116,15 +121,28 @@ export async function startWalkingStepTracker(
     Accelerometer.setUpdateInterval(STEP_DETECTOR_CONFIG.SAMPLE_INTERVAL_MS);
     accelSub = Accelerometer.addListener((data) => {
       if (!active) return;
+      const sensorMs = Math.round(data.timestamp * 1000);
+      if (sensorWallOffsetMs === null) {
+        sensorWallOffsetMs = Date.now() - sensorMs;
+      }
+      const eventWallMs = sensorMs + sensorWallOffsetMs;
+      const eventDateKey = toLocalDateKeyInTimezone(options.timezone, new Date(eventWallMs));
+      if (eventDateKey !== activeDateKey) {
+        detector.reset();
+        baseSaved = 0;
+        lastEmittedSessionSteps = 0;
+        activeDateKey = eventDateKey;
+      }
+
       const sessionSteps = detector.processSample({
         x: data.x,
         y: data.y,
         z: data.z,
-        timestampMs: Date.now(),
+        timestampMs: sensorMs,
       });
       if (sessionSteps !== lastEmittedSessionSteps) {
         lastEmittedSessionSteps = sessionSteps;
-        options.onSteps(baseSaved + sessionSteps, 'accelerometer', options.todayKey);
+        options.onSteps(baseSaved + sessionSteps, 'accelerometer', activeDateKey);
       }
     });
   } catch {

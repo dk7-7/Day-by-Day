@@ -97,6 +97,10 @@ internal object StepPrefs {
       .apply()
   }
 
+  fun clearAll(context: Context) {
+    prefs(context).edit().clear().apply()
+  }
+
   /**
    * Records a cumulative Sensor.TYPE_STEP_COUNTER reading against the persisted baseline,
    * attributing only positive deltas to the local date of eventWallMs.

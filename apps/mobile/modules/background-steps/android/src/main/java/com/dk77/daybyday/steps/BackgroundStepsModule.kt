@@ -121,6 +121,11 @@ class BackgroundStepsModule : Module() {
     AsyncFunction("getStoredDailyStepsAsync") {
       StepPrefs.getAllDailySteps(context)
     }
+
+    AsyncFunction("clearStoredDataAsync") {
+      StepPrefs.clearAll(context)
+      null
+    }
   }
 
   private fun getPermissionMap(): Map<String, Boolean> {

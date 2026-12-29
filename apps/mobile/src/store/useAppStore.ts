@@ -19,6 +19,7 @@ import { api, hasStoredSession } from '../api/client';
 import { localDb } from '../db/sqlite';
 import { syncHabitReminders } from '../services/notifications';
 import {
+  clearNativeStepData,
   getStoredNativeDailySteps,
   stopNativeStepTracking,
   updateNativeStepTarget,
@@ -167,6 +168,8 @@ export const useAppStore = create<AppState>((set, get) => {
     async signOut() {
       await api.logout();
       await localDb.clearAll();
+      void stopNativeStepTracking();
+      void clearNativeStepData();
       set({
         authenticated: false,
         profile: null,
@@ -175,6 +178,7 @@ export const useAppStore = create<AppState>((set, get) => {
         courses: [],
         outboxCount: 0,
         undo: null,
+        stepTrackingEnabled: false,
       });
     },
 

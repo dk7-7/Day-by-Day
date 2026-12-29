@@ -23,6 +23,7 @@ interface BackgroundStepsNativeModule {
   stopTrackingAsync(): Promise<void>;
   updateTargetAsync(targetSteps: number, timezone: string): Promise<void>;
   getStoredDailyStepsAsync(): Promise<Record<string, number>>;
+  clearStoredDataAsync(): Promise<void>;
   addListener?(
     eventName: 'onStepCountUpdated',
     listener: (event: StepCountUpdatedEvent) => void,
@@ -70,6 +71,11 @@ export async function updateNativeStepTarget(
 export async function getStoredNativeDailySteps(): Promise<Record<string, number>> {
   if (!NativeModule) return {};
   return NativeModule.getStoredDailyStepsAsync();
+}
+
+export async function clearNativeStepData(): Promise<void> {
+  if (!NativeModule) return;
+  await NativeModule.clearStoredDataAsync();
 }
 
 export function addNativeStepCountListener(

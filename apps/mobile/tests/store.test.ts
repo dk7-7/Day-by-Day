@@ -36,6 +36,7 @@ vi.mock('react-native-android-widget', () => ({
 }));
 
 vi.mock('../src/services/steps', () => ({
+  clearNativeStepData: vi.fn(async () => {}),
   getStoredNativeDailySteps: vi.fn(async () => ({})),
   stopNativeStepTracking: vi.fn(async () => {}),
   updateNativeStepTarget: vi.fn(async () => {}),
