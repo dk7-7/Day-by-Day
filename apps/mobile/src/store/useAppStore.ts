@@ -675,7 +675,7 @@ export const useAppStore = create<AppState>((set, get) => {
         await localDb.removeOutboxIds(processed);
         await localDb.replaceHabitsAndLogs(res.habits, res.logs);
         for (const deletedLogId of res.deletions?.habitLogs ?? []) {
-          await localDb.deleteHabitLog(deletedLogId);
+          await localDb.deleteHabitLog(deletedLogId, true);
         }
         await localDb.replaceCourses(res.courses);
         for (const deletedCourseId of res.deletions?.courses ?? []) {

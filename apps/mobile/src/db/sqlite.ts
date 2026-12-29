@@ -203,14 +203,16 @@ export const localDb = {
     await db.runAsync('INSERT OR REPLACE INTO habit_logs (id, json) VALUES (?, ?)', log.id, JSON.stringify(log));
   },
 
-  async deleteHabitLog(id: string): Promise<void> {
+  async deleteHabitLog(id: string, bypassMidnightLock = false): Promise<void> {
     const db = await getDb();
-    const existingRow = await db.getFirstAsync<{ json: string }>('SELECT json FROM habit_logs WHERE id = ?', id);
-    if (existingRow) {
-      const existing = JSON.parse(existingRow.json) as HabitLog;
-      const tz = await getProfileTimezone(db);
-      if (!isHabitLogMutationAllowed(existing.localDate, new Date().toISOString(), tz)) {
-        throw new Error('Day is locked after midnight');
+    if (!bypassMidnightLock) {
+      const existingRow = await db.getFirstAsync<{ json: string }>('SELECT json FROM habit_logs WHERE id = ?', id);
+      if (existingRow) {
+        const existing = JSON.parse(existingRow.json) as HabitLog;
+        const tz = await getProfileTimezone(db);
+        if (!isHabitLogMutationAllowed(existing.localDate, new Date().toISOString(), tz)) {
+          throw new Error('Day is locked after midnight');
+        }
       }
     }
     await db.runAsync('DELETE FROM habit_logs WHERE id = ?', id);

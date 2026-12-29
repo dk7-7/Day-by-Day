@@ -512,4 +512,12 @@ describe('useAppStore offline-to-online sync & app flows', () => {
     expect(tLog?.value).toBe(6100);
     expect(tLog?.status).toBe('completed');
   });
+
+  it('applies server habit_log deletion tombstones for past dates without triggering midnight lock error', async () => {
+    await useAppStore.getState().hydrate();
+    serverOnline = true;
+    await useAppStore.getState().flushSync();
+    expect(useAppStore.getState().syncError).toBeNull();
+    expect(useAppStore.getState().logs.some((l) => l.id === 'stale-deleted-log')).toBe(false);
+  });
 });
