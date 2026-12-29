@@ -101,6 +101,12 @@ internal object StepPrefs {
     prefs(context).edit().clear().apply()
   }
 
+  /** Resets a single day's stored steps to 0 while keeping last_raw_counter baseline intact. */
+  @Synchronized
+  fun resetStepsForDate(context: Context, dateKey: String) {
+    prefs(context).edit().putInt(DAILY_PREFIX + dateKey, 0).apply()
+  }
+
   /**
    * Records a cumulative Sensor.TYPE_STEP_COUNTER reading against the persisted baseline,
    * attributing only positive deltas to the local date of eventWallMs.

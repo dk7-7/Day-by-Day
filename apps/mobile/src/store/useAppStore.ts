@@ -21,6 +21,7 @@ import { syncHabitReminders } from '../services/notifications';
 import {
   clearNativeStepData,
   getStoredNativeDailySteps,
+  resetNativeTodaySteps,
   stopNativeStepTracking,
   updateNativeStepTarget,
 } from '../services/steps';
@@ -71,6 +72,7 @@ interface AppState {
     source: LogSource,
     options?: { flushNow?: boolean },
   ) => Promise<void>;
+  resetWalkingSteps: (habit: Habit, dateKey: string) => Promise<void>;
   flushWalkingStepsNow: () => Promise<void>;
   syncNativeDailySteps: (dailySteps?: Record<string, number>) => Promise<void>;
   reconcileDayRollover: () => Promise<void>;
@@ -524,6 +526,31 @@ export const useAppStore = create<AppState>((set, get) => {
       if (shouldFlush) {
         await get().flushWalkingStepsNow();
       }
+    },
+
+    async resetWalkingSteps(habit, dateKey) {
+      const tz = get().profile?.timezone || 'UTC';
+      const todayKey = toLocalDateKeyInTimezone(tz);
+      if (dateKey !== todayKey) {
+        throw new Error('Day is locked after midnight');
+      }
+
+      pendingWalkingLog = null;
+      lastWalkingPersistAt = Date.now();
+      await resetNativeTodaySteps(dateKey);
+
+      const logId = makeLogId(habit.id, dateKey);
+      const now = new Date().toISOString();
+      await localDb.deleteHabitLog(logId);
+      set({ logs: get().logs.filter((l) => l.id !== logId) });
+
+      await enqueueAndFlush({
+        mutationId: makeMutationId(),
+        entity: 'habit_log',
+        action: 'delete',
+        clientUpdatedAt: now,
+        payload: { id: logId, habitId: habit.id, localDate: dateKey },
+      });
     },
 
     async reconcileDayRollover() {

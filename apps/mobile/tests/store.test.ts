@@ -38,6 +38,7 @@ vi.mock('react-native-android-widget', () => ({
 vi.mock('../src/services/steps', () => ({
   clearNativeStepData: vi.fn(async () => {}),
   getStoredNativeDailySteps: vi.fn(async () => ({})),
+  resetNativeTodaySteps: vi.fn(async () => {}),
   stopNativeStepTracking: vi.fn(async () => {}),
   updateNativeStepTarget: vi.fn(async () => {}),
 }));
@@ -520,5 +521,28 @@ describe('useAppStore offline-to-online sync & app flows', () => {
     await useAppStore.getState().flushSync();
     expect(useAppStore.getState().syncError).toBeNull();
     expect(useAppStore.getState().logs.some((l) => l.id === 'stale-deleted-log')).toBe(false);
+  });
+
+  it("resets today's walking steps to 0, deletes server log so sync cannot restore it, and recalculates status", async () => {
+    const todayKey = toLocalDateKeyInTimezone('Asia/Kolkata');
+    await useAppStore.getState().hydrate();
+
+    await useAppStore
+      .getState()
+      .recordWalkingSteps(memoryState.habits[0], todayKey, 76994, 'pedometer', { flushNow: true });
+    expect(useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`)?.status).toBe('completed');
+
+    await useAppStore.getState().resetWalkingSteps(memoryState.habits[0], todayKey);
+    expect(useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`)).toBeUndefined();
+    expect(useAppStore.getState().outboxCount).toBeGreaterThan(0);
+
+    serverOnline = true;
+    await useAppStore.getState().flushSync();
+    expect(
+      serverCalls.some(
+        (m) => m.entity === 'habit_log' && m.action === 'delete' && m.payload.id === `h1_${todayKey}`,
+      ),
+    ).toBe(true);
+    expect(useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`)).toBeUndefined();
   });
 });

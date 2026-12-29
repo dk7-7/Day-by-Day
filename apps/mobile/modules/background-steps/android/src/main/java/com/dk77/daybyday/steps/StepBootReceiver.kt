@@ -8,12 +8,12 @@ import androidx.core.content.ContextCompat
 class StepBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
-    if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
-      return
-    }
-
-    StepPrefs.markReboot(context)
-    if (!StepPrefs.isTrackingEnabled(context)) {
+    if (action == Intent.ACTION_BOOT_COMPLETED) {
+      if (!StepPrefs.isTrackingEnabled(context)) return
+      StepPrefs.markReboot(context)
+    } else if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+      if (!StepPrefs.isTrackingEnabled(context)) return
+    } else {
       return
     }
 

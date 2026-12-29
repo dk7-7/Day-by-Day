@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -43,6 +43,7 @@ export default function TodayScreen() {
     markHabitPartial,
     skipHabit,
     recordWalkingSteps,
+    resetWalkingSteps,
     flushWalkingStepsNow,
     syncNativeDailySteps,
     reconcileDayRollover,
@@ -58,6 +59,7 @@ export default function TodayScreen() {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [activeStepSource, setActiveStepSource] = useState<StepTrackingSource | null>(null);
+  const [stepResetToken, setStepResetToken] = useState(0);
   const requestStepPermissionRef = useRef(false);
 
   const tz = profile?.timezone || 'UTC';
@@ -166,6 +168,7 @@ export default function TodayScreen() {
     todayKey,
     walkingHabit?.id,
     walkingSkipped,
+    stepResetToken,
     recordWalkingSteps,
     flushWalkingStepsNow,
   ]);
@@ -173,6 +176,27 @@ export default function TodayScreen() {
   const handleToggleStepTracking = (enabled: boolean) => {
     requestStepPermissionRef.current = enabled;
     void setStepTrackingEnabled(enabled);
+  };
+
+  const handleResetTodaySteps = (habitId: string) => {
+    const targetHabit = habits.find((h) => h.id === habitId);
+    if (!targetHabit) return;
+    Alert.alert(
+      "Reset today's steps?",
+      "This sets today's step count back to 0 while keeping your sensor baseline.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: () => {
+            void resetWalkingSteps(targetHabit, todayKey).then(() => {
+              setStepResetToken((n) => n + 1);
+            });
+          },
+        },
+      ],
+    );
   };
 
   const handleRescheduleMissed = async () => {
@@ -309,6 +333,9 @@ export default function TodayScreen() {
               activeStepSource={habit.type === 'walking' ? activeStepSource : undefined}
               onToggleStepTracking={
                 habit.type === 'walking' ? handleToggleStepTracking : undefined
+              }
+              onResetSteps={
+                habit.type === 'walking' ? () => handleResetTodaySteps(habit.id) : undefined
               }
             />
           ))

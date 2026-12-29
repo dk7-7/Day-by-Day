@@ -34,6 +34,7 @@ interface HabitRowProps {
   stepTrackingEnabled?: boolean;
   activeStepSource?: LogSource | null;
   onToggleStepTracking?: (enabled: boolean) => void;
+  onResetSteps?: () => void;
 }
 
 function formatStepSourceLabel(source?: LogSource | null): string {
@@ -57,6 +58,7 @@ export function HabitRow({
   stepTrackingEnabled,
   activeStepSource,
   onToggleStepTracking,
+  onResetSteps,
 }: HabitRowProps) {
   const isWalking = habit.type === 'walking';
   const status = log?.status ?? (isPast ? 'missed' : 'pending');
@@ -200,41 +202,59 @@ export function HabitRow({
       </View>
 
       {isEditable && isWalking ? (
-        <View style={styles.walkingFooter}>
-          <View style={styles.trackingToggleRow}>
-            <Text style={{ fontSize: 13 * scaleFactor, fontWeight: '700', color: theme.text }}>
-              Step tracking
-            </Text>
-            <Switch
-              value={Boolean(stepTrackingEnabled) && !isSkipped}
-              disabled={isSkipped}
-              onValueChange={(val) => onToggleStepTracking?.(val)}
-              accessibilityLabel={`Step tracking for ${habit.name}`}
-            />
-          </View>
-          <Pressable
-            onPress={onSkip}
-            accessibilityRole="button"
-            accessibilityState={{ selected: isSkipped }}
-            accessibilityLabel={`Skip ${habit.name}`}
-            style={[
-              styles.skipActionBtn,
-              {
-                backgroundColor: isSkipped ? theme.textMuted : theme.cardMuted,
-                borderColor: theme.border,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                fontSize: 13 * scaleFactor,
-                fontWeight: '700',
-                color: isSkipped ? '#FFFFFF' : theme.textMuted,
-              }}
+        <View style={styles.walkingActions}>
+          <View style={styles.walkingFooter}>
+            <View style={styles.trackingToggleRow}>
+              <Text style={{ fontSize: 13 * scaleFactor, fontWeight: '700', color: theme.text }}>
+                Step tracking
+              </Text>
+              <Switch
+                value={Boolean(stepTrackingEnabled) && !isSkipped}
+                disabled={isSkipped}
+                onValueChange={(val) => onToggleStepTracking?.(val)}
+                accessibilityLabel={`Step tracking for ${habit.name}`}
+              />
+            </View>
+            <Pressable
+              onPress={onSkip}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSkipped }}
+              accessibilityLabel={`Skip ${habit.name}`}
+              style={[
+                styles.skipActionBtn,
+                {
+                  backgroundColor: isSkipped ? theme.textMuted : theme.cardMuted,
+                  borderColor: theme.border,
+                },
+              ]}
             >
-              Skip
-            </Text>
-          </Pressable>
+              <Text
+                style={{
+                  fontSize: 13 * scaleFactor,
+                  fontWeight: '700',
+                  color: isSkipped ? '#FFFFFF' : theme.textMuted,
+                }}
+              >
+                Skip
+              </Text>
+            </Pressable>
+          </View>
+          {onResetSteps ? (
+            <Pressable
+              onPress={onResetSteps}
+              accessibilityRole="button"
+              accessibilityLabel="Reset today's steps"
+              style={[
+                styles.resetStepsBtn,
+                { backgroundColor: theme.cardMuted, borderColor: theme.border },
+              ]}
+            >
+              <Ionicons name="refresh-outline" size={15} color={theme.textMuted} />
+              <Text style={{ fontSize: 12 * scaleFactor, fontWeight: '700', color: theme.textMuted }}>
+                Reset today's steps
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : isEditable ? (
         <View style={styles.actionsRow}>
@@ -403,11 +423,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 12,
   },
+  walkingActions: {
+    gap: 8,
+  },
   walkingFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  resetStepsBtn: {
+    minHeight: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
   },
   trackingToggleRow: {
     flex: 1,

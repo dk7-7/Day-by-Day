@@ -12,6 +12,7 @@ import {
   getStoredNativeDailySteps,
   isNativeStepCounterAvailable,
   requestNativeStepPermissions,
+  resetNativeTodaySteps,
   startNativeStepTracking,
   stopNativeStepTracking,
   updateNativeStepTarget,
@@ -37,6 +38,7 @@ export interface WalkingStepTrackerOptions {
 export {
   clearNativeStepData,
   getStoredNativeDailySteps,
+  resetNativeTodaySteps,
   stopNativeStepTracking,
   updateNativeStepTarget,
 };

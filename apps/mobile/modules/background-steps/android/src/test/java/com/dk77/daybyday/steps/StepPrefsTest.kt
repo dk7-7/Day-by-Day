@@ -119,4 +119,16 @@ class StepPrefsTest {
     assertFalse(StepPrefs.isTrackingEnabled(ctx))
     assertTrue(StepPrefs.getAllDailySteps(ctx).isEmpty())
   }
+
+  @Test
+  fun appUpdateWithoutRebootDoesNotDumpCumulativeBootSteps() {
+    val t1 = Instant.parse("2026-12-29T02:00:00Z").toEpochMilli()
+    // Simulate app update when no reboot occurred: resetBaseline establishes 76,994 with 0 delta
+    StepPrefs.resetBaseline(ctx)
+    val r1 = StepPrefs.recordSensorReading(ctx, 76994L, t1)
+    assertEquals(0, r1.second)
+
+    val r2 = StepPrefs.recordSensorReading(ctx, 77044L, t1 + 5000)
+    assertEquals(50, r2.second)
+  }
 }

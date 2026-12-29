@@ -126,6 +126,19 @@ class BackgroundStepsModule : Module() {
       StepPrefs.clearAll(context)
       null
     }
+
+    AsyncFunction("resetTodayStepsAsync") { dateKey: String ->
+      StepPrefs.resetStepsForDate(context, dateKey)
+      if (StepPrefs.isTrackingEnabled(context)) {
+        ContextCompat.startForegroundService(
+          context,
+          Intent(context, StepCounterForegroundService::class.java).apply {
+            action = StepCounterForegroundService.ACTION_UPDATE_NOTIFICATION
+          },
+        )
+      }
+      null
+    }
   }
 
   private fun getPermissionMap(): Map<String, Boolean> {
