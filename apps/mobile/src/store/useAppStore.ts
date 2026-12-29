@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   addDays,
+  computeWalkingStatus,
   findArchivedHabitByName,
   findDuplicateActiveHabit,
   getHabitsDueOnDate,
@@ -10,12 +11,18 @@ import {
   type Course,
   type Habit,
   type HabitLog,
+  type LogSource,
   type SyncMutation,
   type UserProfile,
 } from '@cadence/shared';
 import { api, hasStoredSession } from '../api/client';
 import { localDb } from '../db/sqlite';
 import { syncHabitReminders } from '../services/notifications';
+import {
+  getStoredNativeDailySteps,
+  stopNativeStepTracking,
+  updateNativeStepTarget,
+} from '../services/steps';
 import { refreshTodayHabitsWidget } from '../widgets/refreshWidget';
 
 export interface UndoState {
@@ -37,12 +44,14 @@ interface AppState {
   isSyncing: boolean;
   syncError: string | null;
   undo: UndoState | null;
+  stepTrackingEnabled: boolean;
 
   hydrate: () => Promise<void>;
   setSessionUser: (user: UserProfile) => Promise<void>;
   signOut: () => Promise<void>;
   setSelectedDate: (dateKey: string) => void;
   clearUndo: () => void;
+  setStepTrackingEnabled: (enabled: boolean) => Promise<void>;
 
   upsertHabit: (habit: Omit<Habit, 'userId'>) => Promise<Habit>;
   removeHabit: (habitId: string) => Promise<void>;
@@ -54,6 +63,15 @@ interface AppState {
     dateKey: string,
     nextStatus: 'completed' | 'partial' | 'skipped' | 'pending',
   ) => Promise<void>;
+  recordWalkingSteps: (
+    habit: Habit,
+    dateKey: string,
+    steps: number,
+    source: LogSource,
+    options?: { flushNow?: boolean },
+  ) => Promise<void>;
+  flushWalkingStepsNow: () => Promise<void>;
+  syncNativeDailySteps: (dailySteps?: Record<string, number>) => Promise<void>;
   reconcileDayRollover: () => Promise<void>;
   updateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   saveCourse: (courseInput: Omit<Course, 'userId'>) => Promise<Course>;
@@ -68,6 +86,9 @@ function makeMutationId(): string {
 }
 
 let undoTimer: ReturnType<typeof setTimeout> | null = null;
+let lastWalkingPersistAt = 0;
+let pendingWalkingLog: HabitLog | null = null;
+const WALKING_PERSIST_INTERVAL_MS = 3000;
 
 export const useAppStore = create<AppState>((set, get) => {
   const scheduleUndo = (label: string, revert: () => Promise<void>) => {
@@ -102,6 +123,7 @@ export const useAppStore = create<AppState>((set, get) => {
     isSyncing: false,
     syncError: null,
     undo: null,
+    stepTrackingEnabled: false,
 
     async hydrate() {
       const [snapshot, hasSession] = await Promise.all([
@@ -121,8 +143,10 @@ export const useAppStore = create<AppState>((set, get) => {
         courses: snapshot.courses,
         outboxCount: snapshot.outbox.length,
         selectedDate: todayKey,
+        stepTrackingEnabled: Boolean(snapshot.stepTrackingEnabled),
       });
 
+      await get().syncNativeDailySteps();
       await get().reconcileDayRollover();
 
       if (hasSession) {
@@ -199,6 +223,9 @@ export const useAppStore = create<AppState>((set, get) => {
       })();
       set({ habits: nextHabits });
       void syncHabitReminders(nextHabits, get().profile);
+      if (habit.type === 'walking' && !habit.archived && get().stepTrackingEnabled) {
+        void updateNativeStepTarget(habit.target, get().profile?.timezone || 'UTC');
+      }
       const { userId: _uid, ...payload } = habit;
       await enqueueAndFlush({
         mutationId: makeMutationId(),
@@ -356,6 +383,143 @@ export const useAppStore = create<AppState>((set, get) => {
       const logId = makeLogId(habit.id, dateKey);
       const prev = get().logs.find((l) => l.id === logId);
       await get().setHabitStatus(habit, dateKey, prev?.status === 'skipped' ? 'pending' : 'skipped');
+    },
+
+    async setStepTrackingEnabled(enabled) {
+      if (!enabled) {
+        await get().flushWalkingStepsNow();
+        void stopNativeStepTracking();
+      }
+      await localDb.saveStepTrackingEnabled(enabled);
+      set({ stepTrackingEnabled: enabled });
+    },
+
+    async syncNativeDailySteps(providedSteps) {
+      const dailySteps: Record<string, number> =
+        providedSteps ?? (await getStoredNativeDailySteps().catch(() => ({} as Record<string, number>)));
+      const entries = Object.entries(dailySteps);
+      if (entries.length === 0) return;
+
+      const walkingHabit = get().habits.find((h) => !h.archived && h.type === 'walking');
+      if (!walkingHabit) return;
+
+      const tz = get().profile?.timezone || 'UTC';
+      const todayKey = toLocalDateKeyInTimezone(tz);
+      const userId = get().profile?.id || 'local';
+
+      for (const [dateKey, rawSteps] of entries) {
+        const steps = Math.max(0, Math.round(rawSteps));
+        if (steps <= 0 || dateKey > todayKey) continue;
+
+        if (dateKey === todayKey) {
+          await get().recordWalkingSteps(walkingHabit, todayKey, steps, 'pedometer', {
+            flushNow: true,
+          });
+          continue;
+        }
+
+        const logId = makeLogId(walkingHabit.id, dateKey);
+        const existing = get().logs.find((l) => l.id === logId);
+        if (existing?.status === 'skipped') continue;
+        if (existing && existing.value >= steps) continue;
+
+        const nextStatus = computeWalkingStatus(steps, walkingHabit.target);
+        if (nextStatus === 'pending') continue;
+
+        const recordedAt = `${dateKey}T12:00:00.000Z`;
+        const pastLog: HabitLog = {
+          id: logId,
+          userId,
+          habitId: walkingHabit.id,
+          localDate: dateKey,
+          value: steps,
+          status: nextStatus,
+          source: 'pedometer',
+          updatedAt: recordedAt,
+        };
+        await localDb.upsertNativeStepLog(pastLog);
+        set({ logs: [...get().logs.filter((l) => l.id !== logId), pastLog] });
+        await enqueueAndFlush({
+          mutationId: makeMutationId(),
+          entity: 'habit_log',
+          action: 'upsert',
+          clientUpdatedAt: recordedAt,
+          payload: pastLog,
+        });
+      }
+    },
+
+    async flushWalkingStepsNow() {
+      const logToSave = pendingWalkingLog;
+      if (!logToSave) return;
+      pendingWalkingLog = null;
+      lastWalkingPersistAt = Date.now();
+      await localDb.upsertHabitLog(logToSave);
+      await enqueueAndFlush({
+        mutationId: makeMutationId(),
+        entity: 'habit_log',
+        action: 'upsert',
+        clientUpdatedAt: logToSave.updatedAt,
+        payload: logToSave,
+      });
+    },
+
+    async recordWalkingSteps(habit, dateKey, steps, source, options) {
+      const tz = get().profile?.timezone || 'UTC';
+      const todayKey = toLocalDateKeyInTimezone(tz);
+      if (dateKey !== todayKey) {
+        throw new Error('Day is locked after midnight');
+      }
+
+      const logId = makeLogId(habit.id, dateKey);
+      const existing = get().logs.find((l) => l.id === logId);
+      if (existing?.status === 'skipped') {
+        return;
+      }
+
+      const safeSteps = Math.max(0, Math.round(steps));
+      if (safeSteps === 0 && !existing) {
+        return;
+      }
+
+      const nextStatus = computeWalkingStatus(safeSteps, habit.target);
+      if (nextStatus === 'pending') {
+        return;
+      }
+      if (
+        existing &&
+        existing.value === safeSteps &&
+        existing.status === nextStatus &&
+        existing.source === source
+      ) {
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const userId = get().profile?.id || 'local';
+      const nextLog: HabitLog = {
+        id: logId,
+        userId,
+        habitId: habit.id,
+        localDate: dateKey,
+        value: safeSteps,
+        status: nextStatus,
+        source,
+        updatedAt: now,
+      };
+
+      set({ logs: [...get().logs.filter((l) => l.id !== logId), nextLog] });
+      pendingWalkingLog = nextLog;
+
+      const statusChanged = existing?.status !== nextStatus;
+      const shouldFlush =
+        Boolean(options?.flushNow) ||
+        statusChanged ||
+        Date.now() - lastWalkingPersistAt >= WALKING_PERSIST_INTERVAL_MS;
+
+      if (shouldFlush) {
+        await get().flushWalkingStepsNow();
+      }
     },
 
     async reconcileDayRollover() {

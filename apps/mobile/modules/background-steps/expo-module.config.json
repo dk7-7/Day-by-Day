@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["com.dk77.daybyday.steps.BackgroundStepsModule"]
+  }
+}

@@ -1,12 +1,14 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  computeWalkingProgressPercent,
   formatNumber,
   getHabitLogProgressPercent,
   type Habit,
   type HabitLog,
   type HabitType,
+  type LogSource,
 } from '@cadence/shared';
 import type { AppTheme } from '../theme';
 
@@ -29,6 +31,16 @@ interface HabitRowProps {
   onPartial: () => void;
   onSkip: () => void;
   onEdit: () => void;
+  stepTrackingEnabled?: boolean;
+  activeStepSource?: LogSource | null;
+  onToggleStepTracking?: (enabled: boolean) => void;
+}
+
+function formatStepSourceLabel(source?: LogSource | null): string {
+  if (source === 'health_connect') return 'Source: Health Connect (includes steps while closed)';
+  if (source === 'pedometer') return 'Source: Phone step counter (includes steps while closed)';
+  if (source === 'accelerometer') return 'Source: Accelerometer (counts only while app is open)';
+  return 'Source: Step tracking off';
 }
 
 export function HabitRow({
@@ -42,14 +54,21 @@ export function HabitRow({
   onPartial,
   onSkip,
   onEdit,
+  stepTrackingEnabled,
+  activeStepSource,
+  onToggleStepTracking,
 }: HabitRowProps) {
+  const isWalking = habit.type === 'walking';
   const status = log?.status ?? (isPast ? 'missed' : 'pending');
   const isCompleted = status === 'completed';
   const isPartial = status === 'partial';
   const isSkipped = status === 'skipped';
   const isMissed = status === 'missed';
   const isEditable = !isPast && !isFuture;
-  const progressPercent = getHabitLogProgressPercent(status);
+  const currentSteps = log?.value ?? 0;
+  const progressPercent = isWalking
+    ? computeWalkingProgressPercent(currentSteps, habit.target)
+    : getHabitLogProgressPercent(status);
   const accent = theme.habitAccents[habit.type] ?? theme.habitAccents.custom;
 
   const statusLabel = isCompleted
@@ -90,10 +109,10 @@ export function HabitRow({
     >
       <View style={styles.topRow}>
         <Pressable
-          onPress={isEditable ? onCompleted : undefined}
-          disabled={!isEditable}
+          onPress={isEditable && !isWalking ? onCompleted : undefined}
+          disabled={!isEditable || isWalking}
           accessibilityRole="checkbox"
-          accessibilityState={{ checked: isCompleted, disabled: !isEditable }}
+          accessibilityState={{ checked: isCompleted, disabled: !isEditable || isWalking }}
           accessibilityLabel={`${habit.name}, target ${habit.target} ${habit.unit}, status ${statusLabel}`}
           style={[
             styles.checkTouch,
@@ -141,7 +160,9 @@ export function HabitRow({
           </Text>
           <View style={styles.metaRow}>
             <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted }}>
-              Target: {formatNumber(habit.target)} {habit.unit}
+              {isWalking
+                ? `${formatNumber(currentSteps)} / ${formatNumber(habit.target)} ${habit.unit}`
+                : `Target: ${formatNumber(habit.target)} ${habit.unit}`}
             </Text>
             <View style={[styles.badge, { backgroundColor: statusBg }]}>
               <Text style={{ fontSize: 11 * scaleFactor, fontWeight: '700', color: statusColor }}>
@@ -168,10 +189,54 @@ export function HabitRow({
               ]}
             />
           </View>
+          {isWalking ? (
+            <Text style={{ fontSize: 11 * scaleFactor, color: theme.textMuted, marginTop: 2 }}>
+              {formatStepSourceLabel(
+                stepTrackingEnabled ? (activeStepSource ?? log?.source) : log?.value ? log.source : null,
+              )}
+            </Text>
+          ) : null}
         </Pressable>
       </View>
 
-      {isEditable ? (
+      {isEditable && isWalking ? (
+        <View style={styles.walkingFooter}>
+          <View style={styles.trackingToggleRow}>
+            <Text style={{ fontSize: 13 * scaleFactor, fontWeight: '700', color: theme.text }}>
+              Step tracking
+            </Text>
+            <Switch
+              value={Boolean(stepTrackingEnabled) && !isSkipped}
+              disabled={isSkipped}
+              onValueChange={(val) => onToggleStepTracking?.(val)}
+              accessibilityLabel={`Step tracking for ${habit.name}`}
+            />
+          </View>
+          <Pressable
+            onPress={onSkip}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isSkipped }}
+            accessibilityLabel={`Skip ${habit.name}`}
+            style={[
+              styles.skipActionBtn,
+              {
+                backgroundColor: isSkipped ? theme.textMuted : theme.cardMuted,
+                borderColor: theme.border,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                fontSize: 13 * scaleFactor,
+                fontWeight: '700',
+                color: isSkipped ? '#FFFFFF' : theme.textMuted,
+              }}
+            >
+              Skip
+            </Text>
+          </Pressable>
+        </View>
+      ) : isEditable ? (
         <View style={styles.actionsRow}>
           <Pressable
             onPress={onCompleted}
@@ -337,5 +402,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
+  },
+  walkingFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  trackingToggleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    minHeight: 44,
+    borderRadius: 12,
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
   },
 });

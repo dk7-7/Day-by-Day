@@ -1,81 +1,135 @@
-import { Pedometer } from 'expo-sensors';
-import { toDateKey } from '@cadence/shared';
+import { Accelerometer } from 'expo-sensors';
+import {
+  createStepDetector,
+  STEP_DETECTOR_CONFIG,
+  type LogSource,
+} from '@cadence/shared';
+import {
+  addNativeStepCountListener,
+  getNativeStepPermissions,
+  getStoredNativeDailySteps,
+  isNativeStepCounterAvailable,
+  requestNativeStepPermissions,
+  startNativeStepTracking,
+  stopNativeStepTracking,
+  updateNativeStepTarget,
+} from '../../modules/background-steps';
 
-export interface StepSyncResult {
-  steps: number;
-  source: 'health_connect' | 'pedometer';
+export type StepTrackingSource = Extract<
+  LogSource,
+  'pedometer' | 'accelerometer'
+>;
+
+export interface WalkingStepTrackerOptions {
+  targetSteps: number;
+  timezone: string;
+  todayKey: string;
+  initialSteps: number;
+  initialSource?: LogSource;
+  requestPermission: boolean;
+  onSteps: (steps: number, source: StepTrackingSource, dateKey?: string) => void;
+  onNativeHistory?: (dailySteps: Record<string, number>) => void;
+  onSourceChange?: (source: StepTrackingSource | null) => void;
 }
 
-async function readHealthConnectSteps(requestIfMissing: boolean): Promise<StepSyncResult | null> {
-  try {
-    const hc = await import('react-native-health-connect');
-    const initialized = await hc.initialize();
-    if (!initialized) return null;
+export {
+  getStoredNativeDailySteps,
+  stopNativeStepTracking,
+  updateNativeStepTarget,
+};
 
-    const grantedList = requestIfMissing
-      ? await hc.requestPermission([{ accessType: 'read', recordType: 'Steps' }])
-      : await hc.getGrantedPermissions();
-
-    const hasSteps = grantedList.some((p) => p.recordType === 'Steps');
-    if (!hasSteps) return null;
-
-    const todayKey = toDateKey();
-    const startTime = `${todayKey}T00:00:00.000Z`;
-    const endTime = new Date().toISOString();
-    const result = await hc.readRecords('Steps', {
-      timeRangeFilter: { operator: 'between', startTime, endTime },
-    });
-    const total = result.records.reduce((sum, rec) => sum + (rec.count || 0), 0);
-    return { steps: total, source: 'health_connect' };
-  } catch {
-    return null;
-  }
-}
-
-async function readPedometerSteps(requestIfMissing: boolean): Promise<StepSyncResult | null> {
-  try {
-    const isAvailable = await Pedometer.isAvailableAsync();
-    if (!isAvailable) return null;
-    const perm = requestIfMissing
-      ? await Pedometer.requestPermissionsAsync()
-      : await Pedometer.getPermissionsAsync();
-    if (!perm.granted) return null;
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const res = await Pedometer.getStepCountAsync(start, new Date());
-    return { steps: res.steps, source: 'pedometer' };
-  } catch {
-    return null;
-  }
-}
-
-/** Reads today's steps ONLY if permissions are already granted (never prompts). */
-export async function fetchTodayStepsIfPermitted(): Promise<StepSyncResult | null> {
-  return (await readHealthConnectSteps(false)) ?? (await readPedometerSteps(false));
-}
-
-/** Requests step permissions when user explicitly taps "Sync steps", then reads today's total. */
-export async function requestAndFetchTodaySteps(): Promise<StepSyncResult | null> {
-  return (await readHealthConnectSteps(true)) ?? (await readPedometerSteps(true));
-}
-
-export function subscribeLiveSteps(onDelta: (deltaSteps: number) => void): () => void {
-  let sub: { remove: () => void } | null = null;
+/**
+ * Starts a single active step source:
+ * 1. Primary (Android background): Native Foreground Service reading Sensor.TYPE_STEP_COUNTER
+ * 2. Fallback (foreground-only): Accelerometer at ~50 Hz when step counter is unavailable or denied
+ * Never runs accelerometer in the background and never adds multiple sources together.
+ */
+export async function startWalkingStepTracker(
+  options: WalkingStepTrackerOptions,
+): Promise<() => void> {
   let active = true;
+  let nativeSub: { remove: () => void } | null = null;
+  let accelSub: { remove: () => void } | null = null;
 
-  Pedometer.getPermissionsAsync()
-    .then(async (perm) => {
-      if (!perm.granted || !active) return;
-      const available = await Pedometer.isAvailableAsync();
-      if (!available || !active) return;
-      sub = Pedometer.watchStepCount((result) => {
-        onDelta(result.steps);
-      });
-    })
-    .catch(() => {});
-
-  return () => {
+  const stopForegroundListeners = () => {
     active = false;
-    sub?.remove();
+    nativeSub?.remove();
+    nativeSub = null;
+    accelSub?.remove();
+    accelSub = null;
   };
+
+  // 1. Primary: Native Android foreground service with Sensor.TYPE_STEP_COUNTER
+  try {
+    const sensorAvailable = await isNativeStepCounterAvailable();
+    if (!active) return stopForegroundListeners;
+
+    if (sensorAvailable) {
+      const perms = options.requestPermission
+        ? await requestNativeStepPermissions()
+        : await getNativeStepPermissions();
+      if (!active) return stopForegroundListeners;
+
+      if (perms.activityRecognition) {
+        const startRes = await startNativeStepTracking(options.targetSteps, options.timezone);
+        if (!active) return stopForegroundListeners;
+
+        if (startRes.started) {
+          options.onSourceChange?.('pedometer');
+
+          const stored = await getStoredNativeDailySteps();
+          if (!active) return stopForegroundListeners;
+          options.onNativeHistory?.(stored);
+
+          const todaySteps = stored[options.todayKey];
+          if (typeof todaySteps === 'number' && todaySteps > 0) {
+            options.onSteps(todaySteps, 'pedometer', options.todayKey);
+          }
+
+          nativeSub = addNativeStepCountListener((event) => {
+            if (!active) return;
+            options.onSteps(event.steps, 'pedometer', event.dateKey);
+          });
+
+          return stopForegroundListeners;
+        }
+      }
+    }
+  } catch {
+    // Fall through to foreground-only accelerometer fallback
+  }
+
+  // 2. Fallback (foreground-only): Accelerometer (~50 Hz, counts only while app is open)
+  try {
+    const accelAvailable = await Accelerometer.isAvailableAsync();
+    if (!accelAvailable || !active) {
+      options.onSourceChange?.(null);
+      return stopForegroundListeners;
+    }
+
+    const baseSaved =
+      options.initialSource === 'accelerometer' ? Math.max(0, options.initialSteps) : 0;
+    const detector = createStepDetector();
+    let lastEmittedSessionSteps = 0;
+
+    options.onSourceChange?.('accelerometer');
+    Accelerometer.setUpdateInterval(STEP_DETECTOR_CONFIG.SAMPLE_INTERVAL_MS);
+    accelSub = Accelerometer.addListener((data) => {
+      if (!active) return;
+      const sessionSteps = detector.processSample({
+        x: data.x,
+        y: data.y,
+        z: data.z,
+        timestampMs: Date.now(),
+      });
+      if (sessionSteps !== lastEmittedSessionSteps) {
+        lastEmittedSessionSteps = sessionSteps;
+        options.onSteps(baseSaved + sessionSteps, 'accelerometer', options.todayKey);
+      }
+    });
+  } catch {
+    options.onSourceChange?.(null);
+  }
+
+  return stopForegroundListeners;
 }

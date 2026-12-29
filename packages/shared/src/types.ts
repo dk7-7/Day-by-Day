@@ -2,7 +2,7 @@ export type HabitType = 'walking' | 'workout' | 'aptitude' | 'leetcode' | 'custo
 
 export type LogStatus = 'completed' | 'skipped' | 'partial' | 'pending' | 'missed';
 
-export type LogSource = 'manual' | 'pedometer' | 'health_connect' | 'timer' | 'leetcode';
+export type LogSource = 'manual' | 'pedometer' | 'health_connect' | 'timer' | 'leetcode' | 'accelerometer';
 
 export type CourseLevel = 'beginner' | 'intermediate' | 'advanced';
 

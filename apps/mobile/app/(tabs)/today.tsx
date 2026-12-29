@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,6 +17,10 @@ import {
 import { HabitRow } from '../../src/components/HabitRow';
 import { ProgressRing } from '../../src/components/ProgressRing';
 import { UndoToast } from '../../src/components/UndoToast';
+import {
+  startWalkingStepTracker,
+  type StepTrackingSource,
+} from '../../src/services/steps';
 import { useAppStore } from '../../src/store/useAppStore';
 import { getTextScaleFactor, useAppTheme } from '../../src/theme';
 
@@ -32,10 +36,15 @@ export default function TodayScreen() {
     isSyncing,
     syncError,
     undo,
+    stepTrackingEnabled,
+    setStepTrackingEnabled,
     setSelectedDate,
     toggleHabitComplete,
     markHabitPartial,
     skipHabit,
+    recordWalkingSteps,
+    flushWalkingStepsNow,
+    syncNativeDailySteps,
     reconcileDayRollover,
     toggleCourseTask,
     rescheduleCourse,
@@ -48,6 +57,8 @@ export default function TodayScreen() {
   const scaleFactor = getTextScaleFactor(profile?.textScale);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [activeStepSource, setActiveStepSource] = useState<StepTrackingSource | null>(null);
+  const requestStepPermissionRef = useRef(false);
 
   const tz = profile?.timezone || 'UTC';
   const todayKey = useMemo(
@@ -74,7 +85,7 @@ export default function TodayScreen() {
     [habits, courses, logsByKey, todayKey],
   );
 
-  // Refresh Today at local midnight and when the app is reopened
+  // Refresh Today at local midnight and when the app is reopened; flush buffered steps on background
   useEffect(() => {
     const checkRollover = () => {
       setNowTick(Date.now());
@@ -83,6 +94,7 @@ export default function TodayScreen() {
 
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') checkRollover();
+      else void flushWalkingStepsNow();
     });
 
     const interval = setInterval(() => {
@@ -96,7 +108,72 @@ export default function TodayScreen() {
       sub.remove();
       clearInterval(interval);
     };
-  }, [tz, todayKey, reconcileDayRollover]);
+  }, [tz, todayKey, reconcileDayRollover, flushWalkingStepsNow]);
+
+  const walkingHabit = useMemo(
+    () => habitsDue.find((h) => h.type === 'walking'),
+    [habitsDue],
+  );
+  const walkingLog = walkingHabit ? logsByKey.get(`${walkingHabit.id}_${todayKey}`) : undefined;
+  const walkingSkipped = walkingLog?.status === 'skipped';
+
+  useEffect(() => {
+    if (!stepTrackingEnabled || selectedDate !== todayKey || !walkingHabit || walkingSkipped) {
+      setActiveStepSource(null);
+      return;
+    }
+
+    const askPerm = requestStepPermissionRef.current;
+    requestStepPermissionRef.current = false;
+    let stopTracker: (() => void) | null = null;
+    let cancelled = false;
+
+    void startWalkingStepTracker({
+      targetSteps: walkingHabit.target,
+      timezone: tz,
+      todayKey,
+      initialSteps: walkingLog?.value ?? 0,
+      initialSource: walkingLog?.source,
+      requestPermission: askPerm,
+      onSourceChange: (src) => {
+        if (!cancelled) setActiveStepSource(src);
+      },
+      onNativeHistory: (dailySteps) => {
+        if (!cancelled) {
+          void syncNativeDailySteps(dailySteps);
+        }
+      },
+      onSteps: (steps, source, eventDateKey) => {
+        if (!cancelled && (!eventDateKey || eventDateKey === todayKey)) {
+          void recordWalkingSteps(walkingHabit, todayKey, steps, source);
+        } else if (!cancelled && eventDateKey && eventDateKey < todayKey) {
+          void syncNativeDailySteps({ [eventDateKey]: steps });
+        }
+      },
+    }).then((stop) => {
+      if (cancelled) stop();
+      else stopTracker = stop;
+    });
+
+    return () => {
+      cancelled = true;
+      stopTracker?.();
+      void flushWalkingStepsNow();
+    };
+  }, [
+    stepTrackingEnabled,
+    selectedDate,
+    todayKey,
+    walkingHabit?.id,
+    walkingSkipped,
+    recordWalkingSteps,
+    flushWalkingStepsNow,
+  ]);
+
+  const handleToggleStepTracking = (enabled: boolean) => {
+    requestStepPermissionRef.current = enabled;
+    void setStepTrackingEnabled(enabled);
+  };
 
   const handleRescheduleMissed = async () => {
     const courseIds = Array.from(new Set(missedYesterday.tasks.map((t) => t.course.id)));
@@ -228,6 +305,11 @@ export default function TodayScreen() {
               onPartial={() => void markHabitPartial(habit, selectedDate)}
               onSkip={() => void skipHabit(habit, selectedDate)}
               onEdit={() => router.push({ pathname: '/habit-modal', params: { id: habit.id } })}
+              stepTrackingEnabled={habit.type === 'walking' ? stepTrackingEnabled : undefined}
+              activeStepSource={habit.type === 'walking' ? activeStepSource : undefined}
+              onToggleStepTracking={
+                habit.type === 'walking' ? handleToggleStepTracking : undefined
+              }
             />
           ))
         )}

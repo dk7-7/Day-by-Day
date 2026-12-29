@@ -35,6 +35,12 @@ vi.mock('react-native-android-widget', () => ({
   TextWidget: 'TextWidget',
 }));
 
+vi.mock('../src/services/steps', () => ({
+  getStoredNativeDailySteps: vi.fn(async () => ({})),
+  stopNativeStepTracking: vi.fn(async () => {}),
+  updateNativeStepTarget: vi.fn(async () => {}),
+}));
+
 vi.mock('../src/db/sqlite', () => ({
   localDb: {
     loadSnapshot: vi.fn(async () => ({
@@ -44,6 +50,7 @@ vi.mock('../src/db/sqlite', () => ({
       courses: [...memoryState.courses],
       outbox: [...memoryState.outbox],
       lastSyncAt: memoryState.lastSyncAt,
+      stepTrackingEnabled: false,
     })),
     saveProfile: vi.fn(async (p: UserProfile | null) => {
       memoryState.profile = p;
@@ -51,10 +58,14 @@ vi.mock('../src/db/sqlite', () => ({
     saveLastSyncAt: vi.fn(async (iso: string) => {
       memoryState.lastSyncAt = iso;
     }),
+    saveStepTrackingEnabled: vi.fn(async () => {}),
     upsertHabit: vi.fn(async (h: Habit) => {
       memoryState.habits = [...memoryState.habits.filter((x) => x.id !== h.id), h];
     }),
     upsertHabitLog: vi.fn(async (l: HabitLog) => {
+      memoryState.logs = [...memoryState.logs.filter((x) => x.id !== l.id), l];
+    }),
+    upsertNativeStepLog: vi.fn(async (l: HabitLog) => {
       memoryState.logs = [...memoryState.logs.filter((x) => x.id !== l.id), l];
     }),
     deleteHabitLog: vi.fn(async (id: string) => {
@@ -155,8 +166,8 @@ describe('useAppStore offline-to-online sync & app flows', () => {
         reminderTime: '08:00',
         reminderEnabled: true,
         archived: false,
-        createdAt: '2026-12-27T00:00:00.000Z',
-        updatedAt: '2026-12-27T00:00:00.000Z',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       },
     ];
     memoryState.logs = [
@@ -443,5 +454,62 @@ describe('useAppStore offline-to-online sync & app flows', () => {
       .getState()
       .courses[0].tasks.find((t) => t.id === 't-overdue');
     expect(toLocalDateKeyInTimezone('Asia/Kolkata', new Date(completedOverdue!.doneAt!))).toBe(todayKey);
+  });
+
+  it('updates Walking status automatically from steps, respects Skip, and locks at midnight', async () => {
+    const todayKey = toLocalDateKeyInTimezone('Asia/Kolkata');
+    const yesterdayKey = addDays(todayKey, -1);
+    await useAppStore.getState().hydrate();
+
+    await useAppStore.getState().setStepTrackingEnabled(true);
+    expect(useAppStore.getState().stepTrackingEnabled).toBe(true);
+
+    await useAppStore
+      .getState()
+      .recordWalkingSteps(memoryState.habits[0], todayKey, 1500, 'accelerometer', { flushNow: true });
+    let walkLog = useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`);
+    expect(walkLog?.status).toBe('partial');
+    expect(walkLog?.source).toBe('accelerometer');
+
+    await useAppStore
+      .getState()
+      .recordWalkingSteps(memoryState.habits[0], todayKey, 6500, 'health_connect', { flushNow: true });
+    walkLog = useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`);
+    expect(walkLog?.status).toBe('completed');
+    expect(walkLog?.value).toBe(6500);
+
+    // Skip pauses step updates for today
+    await useAppStore.getState().skipHabit(memoryState.habits[0], todayKey);
+    await useAppStore
+      .getState()
+      .recordWalkingSteps(memoryState.habits[0], todayKey, 7000, 'health_connect', { flushNow: true });
+    walkLog = useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`);
+    expect(walkLog?.status).toBe('skipped');
+
+    // Past day stays locked
+    await expect(
+      useAppStore
+        .getState()
+        .recordWalkingSteps(memoryState.habits[0], yesterdayKey, 3000, 'pedometer', { flushNow: true }),
+    ).rejects.toThrow('Day is locked after midnight');
+  });
+
+  it('syncs native background steps recorded while app was closed into SQLite on open', async () => {
+    const todayKey = toLocalDateKeyInTimezone('Asia/Kolkata');
+    const yesterdayKey = addDays(todayKey, -1);
+    memoryState.habits[0].createdAt = `${yesterdayKey}T06:00:00.000Z`;
+
+    await useAppStore.getState().hydrate();
+    await useAppStore.getState().syncNativeDailySteps({
+      [yesterdayKey]: 4200,
+      [todayKey]: 6100,
+    });
+
+    const yLog = useAppStore.getState().logs.find((l) => l.id === `h1_${yesterdayKey}`);
+    const tLog = useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`);
+    expect(yLog?.value).toBe(4200);
+    expect(yLog?.status).toBe('partial');
+    expect(tLog?.value).toBe(6100);
+    expect(tLog?.status).toBe('completed');
   });
 });

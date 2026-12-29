@@ -29,7 +29,7 @@ const queryClient = new QueryClient({
 });
 
 function RootNavigator() {
-  const { hydrated, authenticated, profile, hydrate, flushSync, reconcileDayRollover } = useAppStore();
+  const { hydrated, authenticated, profile, hydrate, flushSync, reconcileDayRollover, syncNativeDailySteps } = useAppStore();
   const theme = useAppTheme(profile?.theme);
   const router = useRouter();
   const segments = useSegments();
@@ -42,12 +42,12 @@ function RootNavigator() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        void reconcileDayRollover();
+        void syncNativeDailySteps().then(() => reconcileDayRollover());
         void flushSync();
       }
     });
     return () => sub.remove();
-  }, [flushSync, reconcileDayRollover]);
+  }, [flushSync, reconcileDayRollover, syncNativeDailySteps]);
 
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {

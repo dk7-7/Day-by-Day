@@ -70,6 +70,7 @@ export const localDb = {
     courses: Course[];
     outbox: SyncMutation[];
     lastSyncAt: string | null;
+    stepTrackingEnabled: boolean;
   }> {
     const db = await getDb();
     const [kvRows, habitRows, logRows, courseRows, outboxRows] = await Promise.all([
@@ -104,6 +105,7 @@ export const localDb = {
       courses: courseRows.map((r) => JSON.parse(r.json) as Course),
       outbox: outboxRows.map((r) => JSON.parse(r.json) as SyncMutation),
       lastSyncAt: kv.get('lastSyncAt') ?? null,
+      stepTrackingEnabled: kv.get('step_tracking_enabled') === '1',
     };
   },
 
@@ -169,6 +171,15 @@ export const localDb = {
     await db.runAsync('INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)', 'lastSyncAt', iso);
   },
 
+  async saveStepTrackingEnabled(enabled: boolean): Promise<void> {
+    const db = await getDb();
+    await db.runAsync(
+      'INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)',
+      'step_tracking_enabled',
+      enabled ? '1' : '0',
+    );
+  },
+
   async upsertHabit(habit: Habit): Promise<void> {
     const db = await getDb();
     await db.runAsync('INSERT OR REPLACE INTO habits (id, json) VALUES (?, ?)', habit.id, JSON.stringify(habit));
@@ -178,6 +189,15 @@ export const localDb = {
     const db = await getDb();
     const tz = await getProfileTimezone(db);
     if (!isHabitLogMutationAllowed(log.localDate, new Date().toISOString(), tz, log.status)) {
+      throw new Error('Day is locked after midnight');
+    }
+    await db.runAsync('INSERT OR REPLACE INTO habit_logs (id, json) VALUES (?, ?)', log.id, JSON.stringify(log));
+  },
+
+  async upsertNativeStepLog(log: HabitLog): Promise<void> {
+    const db = await getDb();
+    const tz = await getProfileTimezone(db);
+    if (!isHabitLogMutationAllowed(log.localDate, log.updatedAt, tz, log.status)) {
       throw new Error('Day is locked after midnight');
     }
     await db.runAsync('INSERT OR REPLACE INTO habit_logs (id, json) VALUES (?, ?)', log.id, JSON.stringify(log));

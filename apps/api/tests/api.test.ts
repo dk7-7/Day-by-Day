@@ -183,19 +183,21 @@ describe('Cadence Fastify API', () => {
     expect(syncNormalUpdate.json().habits[0].name).toBe('Brisk Walking');
 
     // Sync a habit_log, then delete it and verify delete tombstone is returned on delta pull
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const logId = `h-walk_${todayKey}`;
     const logMut = {
       mutationId: 'mut-log-1',
       entity: 'habit_log',
       action: 'upsert',
-      clientUpdatedAt: '2026-12-27T09:00:00.000Z',
+      clientUpdatedAt: new Date().toISOString(),
       payload: {
-        id: 'h-walk_2026-12-27',
+        id: logId,
         habitId: 'h-walk',
-        localDate: '2026-12-27',
+        localDate: todayKey,
         value: 7000,
         status: 'completed',
         source: 'health_connect',
-        updatedAt: '2026-12-27T09:00:00.000Z',
+        updatedAt: new Date().toISOString(),
       },
     };
     const syncLog = await app.inject({
@@ -219,16 +221,16 @@ describe('Cadence Fastify API', () => {
             action: 'delete',
             clientUpdatedAt: new Date().toISOString(),
             payload: {
-              id: 'h-walk_2026-12-27',
+              id: logId,
               habitId: 'h-walk',
-              localDate: '2026-12-27',
+              localDate: todayKey,
             },
           },
         ],
       },
     });
     expect(delSync.statusCode).toBe(200);
-    expect(delSync.json().deletions.habitLogs).toContain('h-walk_2026-12-27');
+    expect(delSync.json().deletions.habitLogs).toContain(logId);
 
     // Repeating same mutation is skipped idempotently
     const replayDel = await app.inject({
@@ -244,9 +246,9 @@ describe('Cadence Fastify API', () => {
             action: 'delete',
             clientUpdatedAt: new Date().toISOString(),
             payload: {
-              id: 'h-walk_2026-12-27',
+              id: logId,
               habitId: 'h-walk',
-              localDate: '2026-12-27',
+              localDate: todayKey,
             },
           },
         ],
