@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -11,26 +12,39 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Constants from 'expo-constants';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import type { TextScale, ThemePreference } from '@cadence/shared';
 import { localDb } from '../../src/db/sqlite';
 import { requestNotificationPermission } from '../../src/services/notifications';
+import { getNativeStepBuildInfo } from '../../src/services/steps';
 import { useAppStore } from '../../src/store/useAppStore';
 import { getTextScaleFactor, useAppTheme } from '../../src/theme';
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
-  const { profile, updateProfile, signOut } = useAppStore();
+  const { profile, updateProfile, signOut, exportStepDiagnostics } = useAppStore();
   const theme = useAppTheme(profile?.theme);
   const scaleFactor = getTextScaleFactor(profile?.textScale);
 
   const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [nativeBuildTag, setNativeBuildTag] = useState<string>('checking...');
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     void localDb.loadProfilePhotoUri().then(setPhotoUri);
+    void getNativeStepBuildInfo().then((info) => setNativeBuildTag(info.nativeBuildTag));
   }, []);
+
+  const handleExportStepLog = async () => {
+    const version = Constants.expoConfig?.version ?? '1.0.0';
+    const body = await exportStepDiagnostics();
+    await Share.share({
+      title: 'Day by Day Step Log',
+      message: `appVersion=${version}\n${body}`,
+    });
+  };
 
   const displayName = profile?.displayName || 'Day by Day User';
   const initial = displayName.trim().charAt(0).toUpperCase() || 'D';
@@ -210,6 +224,20 @@ export default function ProfileScreen() {
                 );
               })}
             </View>
+          </View>
+
+          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Step Diagnostics</Text>
+            <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
+              App v{Constants.expoConfig?.version ?? '1.0.0'} · Build: {nativeBuildTag}
+            </Text>
+            <Pressable
+              onPress={() => void handleExportStepLog()}
+              style={[styles.outlineBtn, { borderColor: theme.border, backgroundColor: theme.cardMuted }]}
+            >
+              <Ionicons name="document-text-outline" size={18} color={theme.text} />
+              <Text style={{ color: theme.text, fontWeight: '700' }}>Export step log</Text>
+            </Pressable>
           </View>
 
           <Pressable

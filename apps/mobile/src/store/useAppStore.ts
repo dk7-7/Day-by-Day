@@ -20,6 +20,8 @@ import { localDb } from '../db/sqlite';
 import { syncHabitReminders } from '../services/notifications';
 import {
   clearNativeStepData,
+  getNativeStepBuildInfo,
+  getNativeStepDiagnosticLogs,
   getStoredNativeDailySteps,
   resetNativeTodaySteps,
   stopNativeStepTracking,
@@ -76,6 +78,7 @@ interface AppState {
   flushWalkingStepsNow: () => Promise<void>;
   syncNativeDailySteps: (dailySteps?: Record<string, number>) => Promise<void>;
   reconcileDayRollover: () => Promise<void>;
+  exportStepDiagnostics: () => Promise<string>;
   updateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   saveCourse: (courseInput: Omit<Course, 'userId'>) => Promise<Course>;
   toggleCourseTask: (taskId: string, completed: boolean) => Promise<void>;
@@ -412,6 +415,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const tz = get().profile?.timezone || 'UTC';
       const todayKey = toLocalDateKeyInTimezone(tz);
       const userId = get().profile?.id || 'local';
+      const resets = await localDb.loadWalkingResets();
 
       for (const [dateKey, rawSteps] of entries) {
         const steps = Math.max(0, Math.round(rawSteps));
@@ -424,6 +428,9 @@ export const useAppStore = create<AppState>((set, get) => {
           continue;
         }
 
+        const recordedAt = `${dateKey}T12:00:00.000Z`;
+        if (resets[dateKey] && recordedAt <= resets[dateKey]) continue;
+
         const logId = makeLogId(walkingHabit.id, dateKey);
         const existing = get().logs.find((l) => l.id === logId);
         if (existing?.status === 'skipped') continue;
@@ -432,7 +439,6 @@ export const useAppStore = create<AppState>((set, get) => {
         const nextStatus = computeWalkingStatus(steps, walkingHabit.target);
         if (nextStatus === 'pending') continue;
 
-        const recordedAt = `${dateKey}T12:00:00.000Z`;
         const pastLog: HabitLog = {
           id: logId,
           userId,
@@ -444,6 +450,9 @@ export const useAppStore = create<AppState>((set, get) => {
           updatedAt: recordedAt,
         };
         await localDb.upsertNativeStepLog(pastLog);
+        void localDb.appendStepDiagLog(
+          `[js] ${new Date().toISOString()} op=syncNativeDailySteps date=${dateKey} steps=${steps} status=${nextStatus}`,
+        );
         set({ logs: [...get().logs.filter((l) => l.id !== logId), pastLog] });
         await enqueueAndFlush({
           mutationId: makeMutationId(),
@@ -461,6 +470,9 @@ export const useAppStore = create<AppState>((set, get) => {
       pendingWalkingLog = null;
       lastWalkingPersistAt = Date.now();
       await localDb.upsertHabitLog(logToSave);
+      void localDb.appendStepDiagLog(
+        `[js] ${new Date().toISOString()} op=flushWalkingStepsNow date=${logToSave.localDate} steps=${logToSave.value} source=${logToSave.source} status=${logToSave.status}`,
+      );
       await enqueueAndFlush({
         mutationId: makeMutationId(),
         entity: 'habit_log',
@@ -537,12 +549,16 @@ export const useAppStore = create<AppState>((set, get) => {
 
       pendingWalkingLog = null;
       lastWalkingPersistAt = Date.now();
+      const now = new Date().toISOString();
+      await localDb.saveWalkingResetAt(dateKey, now);
       await resetNativeTodaySteps(dateKey);
 
       const logId = makeLogId(habit.id, dateKey);
-      const now = new Date().toISOString();
       await localDb.deleteHabitLog(logId);
       set({ logs: get().logs.filter((l) => l.id !== logId) });
+      void localDb.appendStepDiagLog(
+        `[js] ${now} op=resetWalkingSteps date=${dateKey} steps=0 status=pending`,
+      );
 
       await enqueueAndFlush({
         mutationId: makeMutationId(),
@@ -551,6 +567,21 @@ export const useAppStore = create<AppState>((set, get) => {
         clientUpdatedAt: now,
         payload: { id: logId, habitId: habit.id, localDate: dateKey },
       });
+    },
+
+    async exportStepDiagnostics() {
+      const [buildInfo, nativeLogs, jsLogs] = await Promise.all([
+        getNativeStepBuildInfo().catch(() => ({ nativeBuildTag: 'unavailable' })),
+        getNativeStepDiagnosticLogs().catch(() => [] as string[]),
+        localDb.loadStepDiagLogs(),
+      ]);
+      return [
+        `nativeBuildTag=${buildInfo.nativeBuildTag}`,
+        '--- NATIVE STEP LOGS ---',
+        ...(nativeLogs.length ? nativeLogs : ['(none)']),
+        '--- JS WALKING WRITES ---',
+        ...(jsLogs.length ? jsLogs : ['(none)']),
+      ].join('\n');
     },
 
     async reconcileDayRollover() {
@@ -704,7 +735,36 @@ export const useAppStore = create<AppState>((set, get) => {
         const res = await api.sync(snapshot.outbox, snapshot.lastSyncAt ?? undefined);
         const processed = [...res.appliedIds, ...res.skippedIds];
         await localDb.removeOutboxIds(processed);
-        await localDb.replaceHabitsAndLogs(res.habits, res.logs);
+
+        const remainingSnapshot = await localDb.loadSnapshot();
+        const pendingDeleteLogIds = new Set(
+          remainingSnapshot.outbox
+            .filter((m) => m.entity === 'habit_log' && m.action === 'delete')
+            .map((m) => m.payload.id),
+        );
+        const walkingHabitIds = new Set(
+          res.habits.filter((h) => h.type === 'walking').map((h) => h.id),
+        );
+        const resets = await localDb.loadWalkingResets();
+        const safeLogs = res.logs.filter((l) => {
+          if (!walkingHabitIds.has(l.habitId)) return true;
+          if (pendingDeleteLogIds.has(l.id)) {
+            void localDb.appendStepDiagLog(
+              `[js] ${new Date().toISOString()} op=flushSync_blocked_pending_delete date=${l.localDate} steps=${l.value}`,
+            );
+            return false;
+          }
+          const resetAt = resets[l.localDate];
+          if (resetAt && l.updatedAt <= resetAt) {
+            void localDb.appendStepDiagLog(
+              `[js] ${new Date().toISOString()} op=flushSync_blocked_reset_restore date=${l.localDate} steps=${l.value} serverUpdatedAt=${l.updatedAt} resetAt=${resetAt}`,
+            );
+            return false;
+          }
+          return true;
+        });
+
+        await localDb.replaceHabitsAndLogs(res.habits, safeLogs);
         for (const deletedLogId of res.deletions?.habitLogs ?? []) {
           await localDb.deleteHabitLog(deletedLogId, true);
         }

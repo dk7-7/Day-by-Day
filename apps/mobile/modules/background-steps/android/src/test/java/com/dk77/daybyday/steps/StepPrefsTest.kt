@@ -68,49 +68,76 @@ class StepPrefsTest {
 
   @Test
   fun baselineAndDeltaAddOnlyDifferences() {
-    val t1 = Instant.parse("2026-12-28T10:00:00Z").toEpochMilli()
-    val r1 = StepPrefs.recordSensorReading(ctx, 10000L, t1)
-    assertEquals("2026-12-28", r1.first)
+    val t1 = Instant.parse("2026-12-30T02:00:00Z").toEpochMilli()
+    val r1 = StepPrefs.recordSensorReading(ctx, 76994L, t1, bootCountOverride = 12)
+    assertEquals("2026-12-30", r1.first)
     assertEquals(0, r1.second)
 
-    val t2 = Instant.parse("2026-12-28T10:05:00Z").toEpochMilli()
-    val r2 = StepPrefs.recordSensorReading(ctx, 10350L, t2)
-    assertEquals("2026-12-28", r2.first)
+    // 350 steps in 120 seconds (2.9 steps/sec <= 5 steps/sec)
+    val t2 = t1 + 120_000L
+    val r2 = StepPrefs.recordSensorReading(ctx, 77344L, t2, bootCountOverride = 12)
+    assertEquals("2026-12-30", r2.first)
     assertEquals(350, r2.second)
+    assertTrue(StepPrefs.getDiagnosticLogs(ctx).last().contains("reason=normal_delta"))
   }
 
   @Test
-  fun handlesRebootWithoutNegativeOrDuplicateCounts() {
-    val t1 = Instant.parse("2026-12-28T10:00:00Z").toEpochMilli()
-    StepPrefs.recordSensorReading(ctx, 8000L, t1)
-    StepPrefs.recordSensorReading(ctx, 8500L, t1 + 1000)
+  fun detectsRebootByBootCountAndIgnoresLowerReadingWithSameBootCount() {
+    val t1 = Instant.parse("2026-12-30T02:00:00Z").toEpochMilli()
+    StepPrefs.recordSensorReading(ctx, 8000L, t1, bootCountOverride = 10)
+    StepPrefs.recordSensorReading(ctx, 8300L, t1 + 120_000L, bootCountOverride = 10)
 
-    StepPrefs.markReboot(ctx)
-    val afterReboot = StepPrefs.recordSensorReading(ctx, 120L, t1 + 5000)
-    assertEquals(620, afterReboot.second)
+    // Lower reading with SAME bootCount=10 -> resets baseline, adds 0
+    val lowerSameBoot = StepPrefs.recordSensorReading(ctx, 200L, t1 + 240_000L, bootCountOverride = 10)
+    assertEquals(300, lowerSameBoot.second)
+    assertTrue(StepPrefs.getDiagnosticLogs(ctx).last().contains("reason=lower_reading_same_boot_reset_baseline"))
 
-    // Implicit reboot (counter drop without markReboot)
-    val implicitReboot = StepPrefs.recordSensorReading(ctx, 30L, t1 + 9000)
-    assertEquals(650, implicitReboot.second)
+    // Real reboot (bootCount 10 -> 11) -> adds 120 new steps
+    val afterReboot = StepPrefs.recordSensorReading(ctx, 120L, t1 + 360_000L, bootCountOverride = 11)
+    assertEquals(420, afterReboot.second)
+    assertTrue(StepPrefs.getDiagnosticLogs(ctx).last().contains("reason=confirmed_reboot"))
+  }
+
+  @Test
+  fun rejectsDeltasFasterThan5StepsPerSecond() {
+    val t1 = Instant.parse("2026-12-30T02:00:00Z").toEpochMilli()
+    StepPrefs.recordSensorReading(ctx, 1000L, t1, bootCountOverride = 5)
+
+    // 500 steps in 5 seconds = 100 steps/sec (> 5 steps/sec) -> rejected
+    val spike = StepPrefs.recordSensorReading(ctx, 1500L, t1 + 5_000L, bootCountOverride = 5)
+    assertEquals(0, spike.second)
+    assertTrue(StepPrefs.getDiagnosticLogs(ctx).last().contains("reason=rejected_rate_over_5_per_sec"))
   }
 
   @Test
   fun splitsDaysAtLocalMidnightUsingEventTimestamp() {
     val beforeMidnight = Instant.parse("2026-12-28T18:25:00Z").toEpochMilli() // 23:55 IST
-    StepPrefs.recordSensorReading(ctx, 5000L, beforeMidnight)
-    val r1 = StepPrefs.recordSensorReading(ctx, 5200L, beforeMidnight + 1000)
+    StepPrefs.recordSensorReading(ctx, 5000L, beforeMidnight, bootCountOverride = 4)
+    val r1 = StepPrefs.recordSensorReading(ctx, 5200L, beforeMidnight + 60_000L, bootCountOverride = 4)
     assertEquals("2026-12-28", r1.first)
     assertEquals(200, r1.second)
 
     val afterMidnight = Instant.parse("2026-12-28T18:35:00Z").toEpochMilli() // 00:05 IST next day
-    val r2 = StepPrefs.recordSensorReading(ctx, 5350L, afterMidnight)
+    val r2 = StepPrefs.recordSensorReading(ctx, 5350L, afterMidnight, bootCountOverride = 4)
     assertEquals("2026-12-29", r2.first)
     assertEquals(150, r2.second)
     assertEquals(200, StepPrefs.getStepsForDate(ctx, "2026-12-28"))
   }
 
   @Test
-  fun formatsNotificationAndClearsAllData() {
+  fun resetTodayKeepsBaselineAndClearAllClearsEverything() {
+    val t1 = Instant.parse("2026-12-30T02:00:00Z").toEpochMilli()
+    StepPrefs.recordSensorReading(ctx, 76994L, t1, bootCountOverride = 12)
+    StepPrefs.recordSensorReading(ctx, 77094L, t1 + 60_000L, bootCountOverride = 12)
+    assertEquals(100, StepPrefs.getStepsForDate(ctx, "2026-12-30"))
+
+    StepPrefs.resetStepsForDate(ctx, "2026-12-30")
+    assertEquals(0, StepPrefs.getStepsForDate(ctx, "2026-12-30"))
+
+    // Subsequent reading uses preserved baseline (77094) -> only +50 added, not 77144!
+    val afterReset = StepPrefs.recordSensorReading(ctx, 77144L, t1 + 120_000L, bootCountOverride = 12)
+    assertEquals(50, afterReset.second)
+
     assertEquals("Today: 3,240 / 6,000 steps", StepPrefs.formatNotificationContent(3240, 6000))
     StepPrefs.setTrackingEnabled(ctx, true)
     assertTrue(StepPrefs.isTrackingEnabled(ctx))
@@ -118,17 +145,6 @@ class StepPrefsTest {
     StepPrefs.clearAll(ctx)
     assertFalse(StepPrefs.isTrackingEnabled(ctx))
     assertTrue(StepPrefs.getAllDailySteps(ctx).isEmpty())
-  }
-
-  @Test
-  fun appUpdateWithoutRebootDoesNotDumpCumulativeBootSteps() {
-    val t1 = Instant.parse("2026-12-29T02:00:00Z").toEpochMilli()
-    // Simulate app update when no reboot occurred: resetBaseline establishes 76,994 with 0 delta
-    StepPrefs.resetBaseline(ctx)
-    val r1 = StepPrefs.recordSensorReading(ctx, 76994L, t1)
-    assertEquals(0, r1.second)
-
-    val r2 = StepPrefs.recordSensorReading(ctx, 77044L, t1 + 5000)
-    assertEquals(50, r2.second)
+    assertTrue(StepPrefs.getDiagnosticLogs(ctx).isEmpty())
   }
 }

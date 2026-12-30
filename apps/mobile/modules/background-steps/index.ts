@@ -25,6 +25,8 @@ interface BackgroundStepsNativeModule {
   getStoredDailyStepsAsync(): Promise<Record<string, number>>;
   clearStoredDataAsync(): Promise<void>;
   resetTodayStepsAsync(dateKey: string): Promise<void>;
+  getDiagnosticLogsAsync(): Promise<string[]>;
+  getBuildInfoAsync(): Promise<{ nativeBuildTag: string }>;
   addListener?(
     eventName: 'onStepCountUpdated',
     listener: (event: StepCountUpdatedEvent) => void,
@@ -82,6 +84,16 @@ export async function clearNativeStepData(): Promise<void> {
 export async function resetNativeTodaySteps(dateKey: string): Promise<void> {
   if (!NativeModule) return;
   await NativeModule.resetTodayStepsAsync(dateKey);
+}
+
+export async function getNativeStepDiagnosticLogs(): Promise<string[]> {
+  if (!NativeModule) return [];
+  return NativeModule.getDiagnosticLogsAsync();
+}
+
+export async function getNativeStepBuildInfo(): Promise<{ nativeBuildTag: string }> {
+  if (!NativeModule) return { nativeBuildTag: 'unavailable' };
+  return NativeModule.getBuildInfoAsync();
 }
 
 export function addNativeStepCountListener(

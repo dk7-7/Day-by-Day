@@ -9,9 +9,12 @@ const memoryState = {
   courses: [] as Course[],
   outbox: [] as SyncMutation[],
   lastSyncAt: null as string | null,
+  diagLogs: [] as string[],
+  walkingResets: {} as Record<string, string>,
 };
 
 let serverOnline = false;
+let serverExtraLogs: HabitLog[] = [];
 const serverCalls: SyncMutation[] = [];
 
 vi.mock('expo-secure-store', () => ({
@@ -37,6 +40,8 @@ vi.mock('react-native-android-widget', () => ({
 
 vi.mock('../src/services/steps', () => ({
   clearNativeStepData: vi.fn(async () => {}),
+  getNativeStepBuildInfo: vi.fn(async () => ({ nativeBuildTag: 'bootcount-v3' })),
+  getNativeStepDiagnosticLogs: vi.fn(async () => []),
   getStoredNativeDailySteps: vi.fn(async () => ({})),
   resetNativeTodaySteps: vi.fn(async () => {}),
   stopNativeStepTracking: vi.fn(async () => {}),
@@ -61,6 +66,14 @@ vi.mock('../src/db/sqlite', () => ({
       memoryState.lastSyncAt = iso;
     }),
     saveStepTrackingEnabled: vi.fn(async () => {}),
+    loadStepDiagLogs: vi.fn(async () => [...memoryState.diagLogs]),
+    appendStepDiagLog: vi.fn(async (entry: string) => {
+      memoryState.diagLogs = [...memoryState.diagLogs, entry].slice(-200);
+    }),
+    loadWalkingResets: vi.fn(async () => ({ ...memoryState.walkingResets })),
+    saveWalkingResetAt: vi.fn(async (dateKey: string, iso: string) => {
+      memoryState.walkingResets[dateKey] = iso;
+    }),
     upsertHabit: vi.fn(async (h: Habit) => {
       memoryState.habits = [...memoryState.habits.filter((x) => x.id !== h.id), h];
     }),
@@ -123,7 +136,7 @@ vi.mock('../src/api/client', () => ({
         appliedIds: mutations.map((m) => m.mutationId),
         skippedIds: [],
         habits: memoryState.habits,
-        logs: memoryState.logs,
+        logs: [...memoryState.logs, ...serverExtraLogs],
         courses: memoryState.courses,
         deletions: { habits: [], habitLogs: ['stale-deleted-log'], courses: [], courseTasks: [] },
         profile: memoryState.profile,
@@ -138,6 +151,7 @@ import { useAppStore } from '../src/store/useAppStore';
 describe('useAppStore offline-to-online sync & app flows', () => {
   beforeEach(() => {
     serverOnline = false;
+    serverExtraLogs = [];
     serverCalls.length = 0;
     memoryState.profile = {
       id: 'u1',
@@ -186,6 +200,8 @@ describe('useAppStore offline-to-online sync & app flows', () => {
     ];
     memoryState.courses = [];
     memoryState.outbox = [];
+    memoryState.diagLogs = [];
+    memoryState.walkingResets = {};
   });
 
   it('queues habit tick and manual course creation offline, then flushes on reconnect and applies deletions', async () => {
@@ -543,6 +559,22 @@ describe('useAppStore offline-to-online sync & app flows', () => {
         (m) => m.entity === 'habit_log' && m.action === 'delete' && m.payload.id === `h1_${todayKey}`,
       ),
     ).toBe(true);
+    expect(useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`)).toBeUndefined();
+
+    // Even if server returns an older walking log from before the reset, sync blocks restoring it
+    serverExtraLogs = [
+      {
+        id: `h1_${todayKey}`,
+        userId: 'u1',
+        habitId: 'h1',
+        localDate: todayKey,
+        value: 76994,
+        status: 'completed',
+        source: 'pedometer',
+        updatedAt: new Date(Date.now() - 60_000).toISOString(),
+      },
+    ];
+    await useAppStore.getState().flushSync();
     expect(useAppStore.getState().logs.find((l) => l.id === `h1_${todayKey}`)).toBeUndefined();
   });
 });

@@ -8,6 +8,8 @@ import {
 import {
   addNativeStepCountListener,
   clearNativeStepData,
+  getNativeStepBuildInfo,
+  getNativeStepDiagnosticLogs,
   getNativeStepPermissions,
   getStoredNativeDailySteps,
   isNativeStepCounterAvailable,
@@ -37,6 +39,8 @@ export interface WalkingStepTrackerOptions {
 
 export {
   clearNativeStepData,
+  getNativeStepBuildInfo,
+  getNativeStepDiagnosticLogs,
   getStoredNativeDailySteps,
   resetNativeTodaySteps,
   stopNativeStepTracking,

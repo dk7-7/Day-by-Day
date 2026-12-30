@@ -180,6 +180,56 @@ export const localDb = {
     );
   },
 
+  async loadStepDiagLogs(): Promise<string[]> {
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM kv_store WHERE key = ?',
+      'step_diag_logs',
+    );
+    if (!row) return [];
+    try {
+      return JSON.parse(row.value) as string[];
+    } catch {
+      return [];
+    }
+  },
+
+  async appendStepDiagLog(entry: string): Promise<void> {
+    const db = await getDb();
+    const existing = await this.loadStepDiagLogs();
+    const next = [...existing, entry].slice(-200);
+    await db.runAsync(
+      'INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)',
+      'step_diag_logs',
+      JSON.stringify(next),
+    );
+  },
+
+  async loadWalkingResets(): Promise<Record<string, string>> {
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM kv_store WHERE key = ?',
+      'walking_resets',
+    );
+    if (!row) return {};
+    try {
+      return JSON.parse(row.value) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  },
+
+  async saveWalkingResetAt(dateKey: string, iso: string): Promise<void> {
+    const db = await getDb();
+    const existing = await this.loadWalkingResets();
+    existing[dateKey] = iso;
+    await db.runAsync(
+      'INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)',
+      'walking_resets',
+      JSON.stringify(existing),
+    );
+  },
+
   async upsertHabit(habit: Habit): Promise<void> {
     const db = await getDb();
     await db.runAsync('INSERT OR REPLACE INTO habits (id, json) VALUES (?, ?)', habit.id, JSON.stringify(habit));

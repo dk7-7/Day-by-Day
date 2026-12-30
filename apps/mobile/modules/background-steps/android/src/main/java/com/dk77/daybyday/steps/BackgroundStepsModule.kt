@@ -139,6 +139,14 @@ class BackgroundStepsModule : Module() {
       }
       null
     }
+
+    AsyncFunction("getDiagnosticLogsAsync") {
+      StepPrefs.getDiagnosticLogs(context)
+    }
+
+    AsyncFunction("getBuildInfoAsync") {
+      mapOf("nativeBuildTag" to StepPrefs.NATIVE_BUILD_TAG)
+    }
   }
 
   private fun getPermissionMap(): Map<String, Boolean> {
