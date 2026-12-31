@@ -109,20 +109,6 @@ export function getCourseTasksDueOnDate(
   return out.sort((a, b) => a.task.orderIndex - b.task.orderIndex);
 }
 
-export function computeDailyCourseMinutes(
-  courses: Course[],
-  dateKey: string,
-): { totalMinutes: number; pendingMinutes: number } {
-  const due = getCourseTasksDueOnDate(courses, dateKey);
-  let totalMinutes = 0;
-  let pendingMinutes = 0;
-  for (const { task } of due) {
-    totalMinutes += task.estMinutes;
-    if (!task.doneAt) pendingMinutes += task.estMinutes;
-  }
-  return { totalMinutes, pendingMinutes };
-}
-
 export function getLogStatus(log?: HabitLog): LogStatus {
   if (!log) return 'pending';
   return log.status;

@@ -719,4 +719,71 @@ describe('Cadence Fastify API', () => {
     });
     expect(unlockRes.statusCode).toBe(403);
   });
+
+  it('ignores legacy dailyStudyBudgetMinutes in profile patches and queued syncs, and omits budget from responses', async () => {
+    const { app, accessToken } = await setupTestApp();
+
+    const patchOnlyLegacy = await app.inject({
+      method: 'PATCH',
+      url: '/me',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { dailyStudyBudgetMinutes: 120 },
+    });
+    expect(patchOnlyLegacy.statusCode).toBe(200);
+    expect(patchOnlyLegacy.json().user).not.toHaveProperty('dailyStudyBudgetMinutes');
+
+    const patchMixed = await app.inject({
+      method: 'PATCH',
+      url: '/me',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { dailyStudyBudgetMinutes: 90, theme: 'dark' },
+    });
+    expect(patchMixed.statusCode).toBe(200);
+    expect(patchMixed.json().user.theme).toBe('dark');
+    expect(patchMixed.json().user).not.toHaveProperty('dailyStudyBudgetMinutes');
+
+    const syncRes = await app.inject({
+      method: 'POST',
+      url: '/sync',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        mutations: [
+          {
+            mutationId: 'legacy-budget-sync-1',
+            entity: 'profile',
+            action: 'patch',
+            clientUpdatedAt: new Date().toISOString(),
+            payload: { dailyStudyBudgetMinutes: 45, textScale: 'large' },
+          },
+        ],
+      },
+    });
+    expect(syncRes.statusCode).toBe(200);
+    expect(syncRes.json().appliedIds).toContain('legacy-budget-sync-1');
+
+    const meRes = await app.inject({
+      method: 'GET',
+      url: '/me',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(meRes.statusCode).toBe(200);
+    expect(meRes.json().user.textScale).toBe('large');
+    expect(meRes.json().user).not.toHaveProperty('dailyStudyBudgetMinutes');
+
+    const todayRes = await app.inject({
+      method: 'GET',
+      url: '/today',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(todayRes.statusCode).toBe(200);
+    expect(todayRes.json()).not.toHaveProperty('budget');
+
+    const coursesRes = await app.inject({
+      method: 'GET',
+      url: '/courses',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(coursesRes.statusCode).toBe(200);
+    expect(coursesRes.json()).not.toHaveProperty('budget');
+  });
 });

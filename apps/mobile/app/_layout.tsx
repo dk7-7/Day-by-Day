@@ -4,6 +4,13 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import * as Sentry from '@sentry/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+  useFonts,
+} from '@expo-google-fonts/inter';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { makeLogId, toLocalDateKeyInTimezone } from '@cadence/shared';
@@ -29,6 +36,12 @@ const queryClient = new QueryClient({
 });
 
 function RootNavigator() {
+  const [fontsLoaded] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+  });
   const { hydrated, authenticated, profile, hydrate, flushSync, reconcileDayRollover, syncNativeDailySteps } = useAppStore();
   const theme = useAppTheme(profile?.theme);
   const router = useRouter();
@@ -94,7 +107,7 @@ function RootNavigator() {
     }
   }, [hydrated, authenticated, profile?.onboardingCompleted, segments, router]);
 
-  if (!hydrated) {
+  if (!hydrated || !fontsLoaded) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.bg }}>
         <ActivityIndicator size="large" color={theme.primary} />

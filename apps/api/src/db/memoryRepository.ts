@@ -51,7 +51,6 @@ export class InMemoryRepository implements CadenceRepository {
       displayName: input.displayName,
       timezone: input.timezone || 'UTC',
       leetcodeUsername: '',
-      dailyStudyBudgetMinutes: 60,
       remindersEnabled: true,
       quietHoursEnabled: true,
       quietHoursStart: '22:00',

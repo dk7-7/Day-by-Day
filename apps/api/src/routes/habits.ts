@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import {
-  computeDailyCourseMinutes,
   computeDailyProgress,
   computeHeatMap,
   computeOverallStreaks,
@@ -126,7 +125,6 @@ export function registerHabitRoutes(app: FastifyInstance, repo: CadenceRepositor
     const courseTasksDue = getCourseTasksDueOnDate(allCourses, dateKey);
     const logsMap = logsArrayToMap(logsForDate);
     const progress = computeDailyProgress(habitsDue, courseTasksDue, logsMap, dateKey);
-    const courseBudget = computeDailyCourseMinutes(allCourses, dateKey);
 
     return reply.send({
       date: dateKey,
@@ -138,12 +136,6 @@ export function registerHabitRoutes(app: FastifyInstance, repo: CadenceRepositor
         task: item.task,
       })),
       progress,
-      budget: {
-        dailyStudyBudgetMinutes: user.dailyStudyBudgetMinutes,
-        scheduledCourseMinutes: courseBudget.totalMinutes,
-        pendingCourseMinutes: courseBudget.pendingMinutes,
-        overBudget: courseBudget.totalMinutes > user.dailyStudyBudgetMinutes,
-      },
     });
   });
 

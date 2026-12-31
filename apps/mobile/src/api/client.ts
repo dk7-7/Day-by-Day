@@ -200,7 +200,6 @@ export const api = {
   listCourses() {
     return apiFetch<{
       courses: Course[];
-      budget: { dailyStudyBudgetMinutes: number; scheduledTodayMinutes: number };
     }>('/courses');
   },
 

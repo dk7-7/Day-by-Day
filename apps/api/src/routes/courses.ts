@@ -1,7 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import {
   addDays,
-  computeDailyCourseMinutes,
   createCourseSchema,
   createCourseTaskSchema,
   patchTaskSchema,
@@ -15,17 +14,8 @@ export function registerCourseRoutes(app: FastifyInstance, repo: CadenceReposito
   app.get('/courses', async (req, reply) => {
     const userId = req.userId;
     if (!userId) return reply.status(401).send({ error: 'Unauthorized' });
-    const user = await repo.getUserById(userId);
     const courses = await repo.listCourses(userId);
-    const todayKey = toLocalDateKeyInTimezone(user?.timezone || 'UTC');
-    const budgetUsage = computeDailyCourseMinutes(courses, todayKey);
-    return reply.send({
-      courses,
-      budget: {
-        dailyStudyBudgetMinutes: user?.dailyStudyBudgetMinutes ?? 60,
-        scheduledTodayMinutes: budgetUsage.totalMinutes,
-      },
-    });
+    return reply.send({ courses });
   });
 
   app.post('/courses', async (req, reply) => {

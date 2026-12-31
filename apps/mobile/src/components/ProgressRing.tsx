@@ -1,7 +1,11 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
-import type { AppTheme } from '../theme';
+import React, { useEffect, useRef } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
+import { RADIUS, SPACING, type AppTheme } from '../theme';
+import { ANIMATION_DURATION, useReducedMotion } from '../utils/motion';
+import { AppText } from './ui';
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 interface ProgressRingProps {
   percent: number;
@@ -18,17 +22,46 @@ export function ProgressRing({
   theme,
   scaleFactor = 1,
 }: ProgressRingProps) {
-  const size = 104;
-  const strokeWidth = 10;
+  const reducedMotion = useReducedMotion();
+  const size = 100;
+  const strokeWidth = 9;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, percent));
-  const strokeDashoffset = circumference - (clamped / 100) * circumference;
 
+  const animPercent = useRef(new Animated.Value(clamped)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      animPercent.setValue(clamped);
+      return;
+    }
+    Animated.timing(animPercent, {
+      toValue: clamped,
+      duration: ANIMATION_DURATION + 20,
+      useNativeDriver: false,
+    }).start();
+  }, [animPercent, clamped, reducedMotion]);
+
+  const animatedOffset = animPercent.interpolate({
+    inputRange: [0, 100],
+    outputRange: [circumference, 0],
+  });
+
+  const isDone = clamped >= 100 && total > 0;
   const badgeText =
-    total === 0 ? 'Ready' : clamped >= 100 ? 'Complete' : clamped >= 50 ? 'Halfway+' : 'In progress';
-  const badgeBg = clamped >= 100 && total > 0 ? theme.successBg : theme.primarySoft;
-  const badgeColor = clamped >= 100 && total > 0 ? theme.success : theme.primary;
+    total === 0 ? 'Ready' : isDone ? 'Complete' : clamped >= 50 ? 'On track' : 'In progress';
+  const badgeBg = isDone ? theme.successBg : theme.primarySoft;
+  const badgeColor = isDone ? theme.success : theme.primary;
+
+  const gradStart = isDone ? theme.success : theme.primary;
+  const gradEnd = isDone
+    ? theme.isDark
+      ? '#6EE7B7'
+      : '#34D399'
+    : theme.isDark
+      ? '#82B1FF'
+      : '#60A5FA';
 
   return (
     <View
@@ -39,6 +72,12 @@ export function ProgressRing({
     >
       <View style={[styles.ringWrap, { width: size, height: size }]}>
         <Svg width={size} height={size}>
+          <Defs>
+            <LinearGradient id="cadenceRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <Stop offset="0%" stopColor={gradStart} />
+              <Stop offset="100%" stopColor={gradEnd} />
+            </LinearGradient>
+          </Defs>
           <Circle
             cx={size / 2}
             cy={size / 2}
@@ -47,14 +86,14 @@ export function ProgressRing({
             strokeWidth={strokeWidth}
             fill="none"
           />
-          <Circle
+          <AnimatedCircle
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke={clamped >= 100 && total > 0 ? theme.success : theme.primary}
+            stroke="url(#cadenceRingGrad)"
             strokeWidth={strokeWidth}
             strokeDasharray={`${circumference} ${circumference}`}
-            strokeDashoffset={strokeDashoffset}
+            strokeDashoffset={animatedOffset}
             strokeLinecap="round"
             rotation="-90"
             origin={`${size / 2}, ${size / 2}`}
@@ -62,39 +101,60 @@ export function ProgressRing({
           />
         </Svg>
         <View style={styles.centerText}>
-          <Text style={{ fontSize: 21 * scaleFactor, fontWeight: '800', color: theme.text }}>
+          <AppText
+            weight="bold"
+            tabular
+            style={{ fontSize: 21 * scaleFactor, color: theme.text }}
+          >
             {clamped}%
-          </Text>
+          </AppText>
         </View>
       </View>
 
       <View style={styles.infoCol}>
         <View style={[styles.pill, { backgroundColor: badgeBg }]}>
-          <Text style={{ fontSize: 11 * scaleFactor, fontWeight: '700', color: badgeColor }}>
+          <AppText weight="semibold" style={{ fontSize: 11 * scaleFactor, color: badgeColor }}>
             {badgeText}
-          </Text>
+          </AppText>
         </View>
-        <Text style={{ fontSize: 18 * scaleFactor, fontWeight: '800', color: theme.text, marginTop: 6 }}>
+        <AppText
+          weight="semibold"
+          tabular
+          style={{ fontSize: 18 * scaleFactor, color: theme.text, marginTop: SPACING.xs + 2 }}
+        >
           {total === 0
             ? 'Nothing scheduled'
-            : clamped >= 100
-              ? 'All done for today!'
+            : isDone
+              ? 'All done for today'
               : `${completed} of ${total} completed`}
-        </Text>
-        <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, marginTop: 4, lineHeight: 18 }}>
+        </AppText>
+        <AppText
+          weight="regular"
+          style={{
+            fontSize: 13 * scaleFactor,
+            color: theme.textMuted,
+            marginTop: 2,
+            lineHeight: 18 * scaleFactor,
+          }}
+        >
           {total === 0
-            ? 'Tap + below to add a habit or create a course.'
-            : 'Tap to tick off, or skip without breaking your streak.'}
-        </Text>
+            ? 'Tap + to add a habit or course.'
+            : `${Math.max(0, total - completed)} remaining today`}
+        </AppText>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
   ringWrap: { alignItems: 'center', justifyContent: 'center' },
   centerText: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   infoCol: { flex: 1 },
-  pill: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  pill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
 });

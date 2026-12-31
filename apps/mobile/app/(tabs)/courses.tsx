@@ -1,17 +1,18 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { computeCourseProgress, type Course } from '@cadence/shared';
 import {
-  computeCourseProgress,
-  computeDailyCourseMinutes,
-  toLocalDateKeyInTimezone,
-  type Course,
-} from '@cadence/shared';
+  AnimatedProgressBar,
+  AppText,
+  CourseBadgeIcon,
+  PressableScale,
+} from '../../src/components/ui';
 import { localDb } from '../../src/db/sqlite';
 import { useAppStore } from '../../src/store/useAppStore';
-import { getTextScaleFactor, useAppTheme } from '../../src/theme';
+import { getTextScaleFactor, RADIUS, SPACING, useAppTheme } from '../../src/theme';
 
 export default function CoursesScreen() {
   const router = useRouter();
@@ -30,17 +31,10 @@ export default function CoursesScreen() {
     }, []),
   );
 
-  const todayKey = toLocalDateKeyInTimezone(profile?.timezone || 'UTC');
   const activeCourses = useMemo(
     () => courses.filter((c) => c.status !== 'archived'),
     [courses],
   );
-  const budgetUsage = useMemo(
-    () => computeDailyCourseMinutes(activeCourses, todayKey),
-    [activeCourses, todayKey],
-  );
-  const budget = profile?.dailyStudyBudgetMinutes ?? 60;
-  const overBudget = budgetUsage.totalMinutes > budget;
 
   const confirmDelete = (course: Course) => {
     setMenuCourse(null);
@@ -60,116 +54,112 @@ export default function CoursesScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right']}>
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView
+        contentContainerStyle={[styles.container, { paddingBottom: 108 + insets.bottom }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.header}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 26 * scaleFactor, fontWeight: '800', color: theme.text }}>
-              Courses
-            </Text>
-            <View style={styles.budgetRow}>
-              <Ionicons
-                name="time-outline"
-                size={14}
-                color={overBudget ? theme.warning : theme.textMuted}
-              />
-              <Text
-                style={{
-                  fontSize: 13 * scaleFactor,
-                  color: overBudget ? theme.warning : theme.textMuted,
-                  fontWeight: '600',
-                }}
-              >
-                {budgetUsage.totalMinutes} / {budget} min daily budget today
-              </Text>
-            </View>
-          </View>
-          <Pressable
+          <AppText weight="bold" style={{ fontSize: 27 * scaleFactor, color: theme.text }}>
+            Courses
+          </AppText>
+          <PressableScale
+            haptic
             onPress={() => router.push('/create-course')}
             accessibilityRole="button"
             style={[styles.createBtn, { backgroundColor: theme.primary }]}
           >
             <Ionicons name={hasDraft ? 'document-text-outline' : 'add'} size={18} color="#FFFFFF" />
-            <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+            <AppText weight="semibold" style={{ color: '#FFFFFF', fontSize: 13 * scaleFactor }}>
               {hasDraft ? 'Resume draft' : 'Create course'}
-            </Text>
-          </Pressable>
+            </AppText>
+          </PressableScale>
         </View>
 
         {activeCourses.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={[styles.emptyIcon, { backgroundColor: theme.primarySoft }]}>
-              <Ionicons name="book-outline" size={28} color={theme.primary} />
+              <Ionicons name="book-outline" size={26} color={theme.primary} />
             </View>
-            <Text style={{ fontSize: 18 * scaleFactor, fontWeight: '800', color: theme.text }}>
-              No courses yet
-            </Text>
-            <Text
+            <AppText weight="semibold" style={{ fontSize: 18 * scaleFactor, color: theme.text }}>
+              Build your own course
+            </AppText>
+            <AppText
+              weight="regular"
               style={{
                 fontSize: 14 * scaleFactor,
                 color: theme.textMuted,
                 textAlign: 'center',
-                lineHeight: 20,
+                lineHeight: 20 * scaleFactor,
               }}
             >
-              Build your own study plan with daily to-dos and track your progress day by day.
-            </Text>
-            <Pressable
+              Turn any learning plan into daily to-dos with flexible pacing and automatic rescheduling.
+            </AppText>
+            <PressableScale
+              haptic
               onPress={() => router.push('/create-course')}
-              style={[styles.primaryBtn, { backgroundColor: theme.primary, marginTop: 8 }]}
+              style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
             >
-              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 15 }}>Create course</Text>
-            </Pressable>
+              <AppText weight="semibold" style={{ color: '#FFFFFF', fontSize: 14 * scaleFactor }}>
+                Create course
+              </AppText>
+            </PressableScale>
           </View>
         ) : (
           activeCourses.map((course) => {
             const stats = computeCourseProgress(course);
             const isDone = stats.percent >= 100;
             return (
-              <Pressable
+              <PressableScale
                 key={course.id}
                 onPress={() => router.push({ pathname: '/course/[id]', params: { id: course.id } })}
                 style={[
                   styles.card,
                   {
                     backgroundColor: theme.card,
-                    borderColor: isDone ? theme.success : theme.border,
-                    shadowColor: theme.isDark ? '#000' : '#0F172A',
+                    borderColor: theme.border,
                   },
                 ]}
               >
                 <View style={styles.cardTop}>
-                  <View style={[styles.courseIcon, { backgroundColor: isDone ? theme.successBg : theme.primarySoft }]}>
-                    <Ionicons
-                      name={isDone ? 'checkmark-done' : 'book'}
-                      size={20}
-                      color={isDone ? theme.success : theme.primary}
-                    />
-                  </View>
+                  <CourseBadgeIcon courseId={course.id} theme={theme} isDone={isDone} size={42} />
+
                   <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 17 * scaleFactor, fontWeight: '800', color: theme.text }}>
+                    <AppText
+                      weight="semibold"
+                      numberOfLines={1}
+                      style={{ fontSize: 16 * scaleFactor, color: theme.text }}
+                    >
                       {course.title}
-                    </Text>
-                    <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, marginTop: 2 }}>
+                    </AppText>
+                    <AppText
+                      weight="regular"
+                      style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, marginTop: 2 }}
+                    >
                       {course.days} days · {course.minutesPerDay} min/day ·{' '}
-                      <Text style={{ textTransform: 'capitalize' }}>{course.level}</Text>
-                    </Text>
+                      <AppText style={{ textTransform: 'capitalize' }}>{course.level}</AppText>
+                    </AppText>
                   </View>
-                  <View
-                    style={[
-                      styles.pctBadge,
-                      { backgroundColor: isDone ? theme.successBg : theme.primarySoft },
-                    ]}
-                  >
-                    <Text
+
+                  <View style={styles.rightStats}>
+                    <AppText
+                      weight="bold"
+                      tabular
                       style={{
-                        fontSize: 13 * scaleFactor,
-                        fontWeight: '800',
-                        color: isDone ? theme.success : theme.primary,
+                        fontSize: 15 * scaleFactor,
+                        color: isDone ? theme.success : theme.text,
                       }}
                     >
                       {stats.percent}%
-                    </Text>
+                    </AppText>
+                    <AppText
+                      weight="regular"
+                      tabular
+                      style={{ fontSize: 11 * scaleFactor, color: theme.textMuted }}
+                    >
+                      {stats.completed}/{stats.total}
+                    </AppText>
                   </View>
+
                   <Pressable
                     onPress={() => setMenuCourse(course)}
                     accessibilityRole="button"
@@ -180,41 +170,37 @@ export default function CoursesScreen() {
                   </Pressable>
                 </View>
 
-                <View style={[styles.barTrack, { backgroundColor: theme.cardMuted }]}>
-                  <View
-                    style={[
-                      styles.barFill,
-                      {
-                        width: `${stats.percent}%`,
-                        backgroundColor: isDone ? theme.success : theme.primary,
-                      },
-                    ]}
-                  />
-                </View>
+                <AnimatedProgressBar
+                  percent={stats.percent}
+                  color={isDone ? theme.success : theme.primary}
+                  trackColor={theme.cardMuted}
+                  height={5}
+                />
 
-                <View style={styles.cardFooter}>
-                  <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
-                    {stats.completed} / {stats.total} tasks
-                  </Text>
-                  {stats.nextTask ? (
-                    <Text
-                      style={{ flex: 1, textAlign: 'right', fontSize: 12 * scaleFactor, color: theme.text, fontWeight: '600' }}
-                      numberOfLines={1}
-                    >
-                      Next: D{stats.nextTask.dayNumber} · {stats.nextTask.title}
-                    </Text>
-                  ) : (
-                    <Text style={{ fontSize: 12 * scaleFactor, color: theme.success, fontWeight: '700' }}>
-                      Completed
-                    </Text>
-                  )}
+                <View style={[styles.nextRow, { borderTopColor: theme.border }]}>
+                  <Ionicons
+                    name={stats.nextTask ? 'arrow-forward-circle-outline' : 'checkmark-circle-outline'}
+                    size={15}
+                    color={stats.nextTask ? theme.textMuted : theme.success}
+                  />
+                  <AppText
+                    weight="medium"
+                    numberOfLines={1}
+                    style={{
+                      flex: 1,
+                      fontSize: 12 * scaleFactor,
+                      color: stats.nextTask ? theme.textMuted : theme.success,
+                    }}
+                  >
+                    {stats.nextTask
+                      ? `Next: Day ${stats.nextTask.dayNumber} · ${stats.nextTask.title}`
+                      : 'All to-dos completed'}
+                  </AppText>
                 </View>
-              </Pressable>
+              </PressableScale>
             );
           })
         )}
-
-        <View style={{ height: 120 + insets.bottom }} />
       </ScrollView>
 
       <Modal
@@ -225,9 +211,12 @@ export default function CoursesScreen() {
       >
         <Pressable style={styles.modalBackdrop} onPress={() => setMenuCourse(null)}>
           <View style={[styles.menuSheet, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.text, marginBottom: 4 }}>
+            <AppText
+              weight="semibold"
+              style={{ fontSize: 16 * scaleFactor, color: theme.text, marginBottom: 4 }}
+            >
               {menuCourse?.title}
-            </Text>
+            </AppText>
             <Pressable
               onPress={() => {
                 const c = menuCourse;
@@ -237,7 +226,9 @@ export default function CoursesScreen() {
               style={[styles.menuRow, { borderBottomColor: theme.border }]}
             >
               <Ionicons name="create-outline" size={20} color={theme.primary} />
-              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.text }}>Edit</Text>
+              <AppText weight="medium" style={{ fontSize: 15 * scaleFactor, color: theme.text }}>
+                Edit course
+              </AppText>
             </Pressable>
             <Pressable
               onPress={() => {
@@ -246,7 +237,9 @@ export default function CoursesScreen() {
               style={styles.menuRow}
             >
               <Ionicons name="trash-outline" size={20} color={theme.danger} />
-              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.danger }}>Delete</Text>
+              <AppText weight="medium" style={{ fontSize: 15 * scaleFactor, color: theme.danger }}>
+                Delete course
+              </AppText>
             </Pressable>
           </View>
         </Pressable>
@@ -257,60 +250,83 @@ export default function CoursesScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  container: { padding: 16, gap: 14 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  budgetRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
+  container: { paddingHorizontal: SPACING.md, paddingTop: SPACING.md, gap: 12 },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 4,
+  },
   createBtn: {
-    minHeight: 48,
+    minHeight: 40,
     paddingHorizontal: 14,
-    borderRadius: 14,
+    borderRadius: RADIUS.pill,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
   emptyCard: {
-    borderRadius: 22,
-    borderWidth: 1,
+    borderRadius: RADIUS.xl,
+    borderWidth: StyleSheet.hairlineWidth,
     padding: 28,
     alignItems: 'center',
     gap: 10,
   },
   emptyIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
   },
-  primaryBtn: { minHeight: 48, paddingHorizontal: 24, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  card: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 16,
-    gap: 12,
-    elevation: 2,
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
+  primaryBtn: {
+    minHeight: 48,
+    paddingHorizontal: 22,
+    borderRadius: RADIUS.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
   },
-  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  courseIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  pctBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
-  menuBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  barTrack: { height: 8, borderRadius: 4, overflow: 'hidden' },
-  barFill: { height: 8, borderRadius: 4 },
-  cardFooter: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  card: {
+    borderRadius: RADIUS.lg + 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: SPACING.md,
+    gap: 12,
+  },
+  cardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  rightStats: {
+    alignItems: 'flex-end',
+  },
+  menuBtn: {
+    width: 36,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -6,
+  },
+  nextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'flex-end',
-    padding: 16,
+    padding: SPACING.md,
   },
   menuSheet: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 18,
+    borderRadius: RADIUS.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: SPACING.md,
     gap: 4,
   },
   menuRow: {
@@ -318,6 +334,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     minHeight: 50,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
 });

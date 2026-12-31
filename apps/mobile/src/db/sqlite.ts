@@ -83,6 +83,14 @@ export const localDb = {
 
     const kv = new Map(kvRows.map((r) => [r.key, r.value]));
     const profileRaw = kv.get('profile');
+    let parsedProfile: UserProfile | null = null;
+    if (profileRaw) {
+      const rawObj = JSON.parse(profileRaw) as UserProfile & { dailyStudyBudgetMinutes?: unknown };
+      if ('dailyStudyBudgetMinutes' in rawObj) {
+        delete rawObj.dailyStudyBudgetMinutes;
+      }
+      parsedProfile = rawObj;
+    }
     const parsedHabits = habitRows.map((r) => JSON.parse(r.json) as Habit);
     const targetByHabit = new Map(parsedHabits.map((h) => [h.id, h.target]));
     const parsedLogs = logRows.map((r) => JSON.parse(r.json) as HabitLog);
@@ -99,7 +107,7 @@ export const localDb = {
       }
     }
     return {
-      profile: profileRaw ? (JSON.parse(profileRaw) as UserProfile) : null,
+      profile: parsedProfile,
       habits: parsedHabits,
       logs: migratedLogs,
       courses: courseRows.map((r) => JSON.parse(r.json) as Course),
@@ -115,10 +123,13 @@ export const localDb = {
       await db.runAsync('DELETE FROM kv_store WHERE key = ?', 'profile');
       return;
     }
+    const { dailyStudyBudgetMinutes: _legacyBudget, ...cleanProfile } = profile as UserProfile & {
+      dailyStudyBudgetMinutes?: unknown;
+    };
     await db.runAsync(
       'INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)',
       'profile',
-      JSON.stringify(profile),
+      JSON.stringify(cleanProfile),
     );
   },
 

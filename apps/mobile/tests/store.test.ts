@@ -159,7 +159,6 @@ describe('useAppStore offline-to-online sync & app flows', () => {
       displayName: 'Alice',
       timezone: 'Asia/Kolkata',
       leetcodeUsername: '',
-      dailyStudyBudgetMinutes: 60,
       remindersEnabled: true,
       quietHoursEnabled: true,
       quietHoursStart: '22:00',

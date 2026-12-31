@@ -1,10 +1,33 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PressableScale } from '../../src/components/ui';
 import { useAppStore } from '../../src/store/useAppStore';
-import { useAppTheme } from '../../src/theme';
+import { FONTS, RADIUS, useAppTheme } from '../../src/theme';
+
+function TabIcon({
+  focused,
+  color,
+  size,
+  activeName,
+  inactiveName,
+  pillColor,
+}: {
+  focused: boolean;
+  color: string;
+  size: number;
+  activeName: keyof typeof Ionicons.glyphMap;
+  inactiveName: keyof typeof Ionicons.glyphMap;
+  pillColor: string;
+}) {
+  return (
+    <View style={[styles.tabPill, focused && { backgroundColor: pillColor }]}>
+      <Ionicons name={focused ? activeName : inactiveName} size={size - 2} color={color} />
+    </View>
+  );
+}
 
 export default function TabsLayout() {
   const profile = useAppStore((s) => s.profile);
@@ -17,18 +40,21 @@ export default function TabsLayout() {
       <Tabs
         screenOptions={{
           headerShown: false,
+          animation: 'fade',
           tabBarStyle: {
             backgroundColor: theme.card,
             borderTopColor: theme.border,
-            borderTopWidth: 1,
+            borderTopWidth: StyleSheet.hairlineWidth,
             height: 64 + insets.bottom,
-            paddingBottom: Math.max(10, insets.bottom),
-            paddingTop: 8,
-            elevation: 8,
+            paddingBottom: Math.max(8, insets.bottom),
+            paddingTop: 6,
+            elevation: 0,
+            shadowOpacity: 0,
           },
           tabBarLabelStyle: {
+            fontFamily: FONTS.semibold,
             fontSize: 11,
-            fontWeight: '700',
+            marginTop: 2,
           },
           tabBarActiveTintColor: theme.primary,
           tabBarInactiveTintColor: theme.textMuted,
@@ -38,8 +64,15 @@ export default function TabsLayout() {
           name="today"
           options={{
             title: 'Today',
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="checkmark-circle" size={size} color={typeof color === 'string' ? color : undefined} />
+            tabBarIcon: ({ color, size, focused }) => (
+              <TabIcon
+                focused={focused}
+                color={typeof color === 'string' ? color : theme.textMuted}
+                size={size}
+                activeName="checkmark-circle"
+                inactiveName="checkmark-circle-outline"
+                pillColor={theme.primarySoft}
+              />
             ),
           }}
         />
@@ -47,8 +80,15 @@ export default function TabsLayout() {
           name="courses"
           options={{
             title: 'Courses',
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="book" size={size} color={typeof color === 'string' ? color : undefined} />
+            tabBarIcon: ({ color, size, focused }) => (
+              <TabIcon
+                focused={focused}
+                color={typeof color === 'string' ? color : theme.textMuted}
+                size={size}
+                activeName="book"
+                inactiveName="book-outline"
+                pillColor={theme.primarySoft}
+              />
             ),
           }}
         />
@@ -56,8 +96,15 @@ export default function TabsLayout() {
           name="progress"
           options={{
             title: 'Dashboard',
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="stats-chart" size={size} color={typeof color === 'string' ? color : undefined} />
+            tabBarIcon: ({ color, size, focused }) => (
+              <TabIcon
+                focused={focused}
+                color={typeof color === 'string' ? color : theme.textMuted}
+                size={size}
+                activeName="stats-chart"
+                inactiveName="stats-chart-outline"
+                pillColor={theme.primarySoft}
+              />
             ),
           }}
         />
@@ -65,45 +112,65 @@ export default function TabsLayout() {
           name="profile"
           options={{
             title: 'Profile',
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="person" size={size} color={typeof color === 'string' ? color : undefined} />
+            tabBarIcon: ({ color, size, focused }) => (
+              <TabIcon
+                focused={focused}
+                color={typeof color === 'string' ? color : theme.textMuted}
+                size={size}
+                activeName="person"
+                inactiveName="person-outline"
+                pillColor={theme.primarySoft}
+              />
             ),
           }}
         />
       </Tabs>
 
-      <Pressable
-        onPress={() => router.push('/habit-modal')}
-        accessibilityRole="button"
-        accessibilityLabel="Add new habit"
-        style={[
-          styles.fab,
-          {
-            backgroundColor: theme.primary,
-            shadowColor: theme.primary,
-            bottom: 80 + insets.bottom,
-          },
-        ]}
+      <View
+        pointerEvents="box-none"
+        style={[styles.fabAnchor, { bottom: 78 + insets.bottom }]}
       >
-        <Ionicons name="add" size={28} color="#FFFFFF" />
-      </Pressable>
+        <PressableScale
+          haptic
+          onPress={() => router.push('/habit-modal')}
+          accessibilityRole="button"
+          accessibilityLabel="Add new habit"
+          style={[
+            styles.fab,
+            {
+              backgroundColor: theme.primary,
+              shadowColor: theme.isDark ? '#000000' : theme.primary,
+            },
+          ]}
+        >
+          <Ionicons name="add" size={26} color="#FFFFFF" />
+        </PressableScale>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  fab: {
-    position: 'absolute',
-    right: 20,
-    bottom: 84,
-    width: 58,
-    height: 58,
-    borderRadius: 20,
+  tabPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 8,
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
+  },
+  fabAnchor: {
+    position: 'absolute',
+    right: 16,
+  },
+  fab: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
   },
 });

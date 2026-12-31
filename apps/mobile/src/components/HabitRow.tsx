@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Pressable, StyleSheet, Switch, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
   computeWalkingProgressPercent,
@@ -10,14 +10,16 @@ import {
   type HabitType,
   type LogSource,
 } from '@cadence/shared';
-import type { AppTheme } from '../theme';
+import { RADIUS, SPACING, type AppTheme } from '../theme';
+import { triggerLightHaptic, useReducedMotion } from '../utils/motion';
+import { AnimatedProgressBar, AppText, PressableScale } from './ui';
 
 const HABIT_ICONS: Record<HabitType, keyof typeof Ionicons.glyphMap> = {
-  walking: 'footsteps',
-  workout: 'barbell',
-  aptitude: 'bulb',
-  leetcode: 'code-slash',
-  custom: 'sparkles',
+  walking: 'footsteps-outline',
+  workout: 'barbell-outline',
+  aptitude: 'bulb-outline',
+  leetcode: 'code-slash-outline',
+  custom: 'sparkles-outline',
 };
 
 interface HabitRowProps {
@@ -38,10 +40,10 @@ interface HabitRowProps {
 }
 
 function formatStepSourceLabel(source?: LogSource | null): string {
-  if (source === 'health_connect') return 'Source: Health Connect (includes steps while closed)';
-  if (source === 'pedometer') return 'Source: Phone step counter (includes steps while closed)';
-  if (source === 'accelerometer') return 'Source: Accelerometer (counts only while app is open)';
-  return 'Source: Step tracking off';
+  if (source === 'health_connect') return 'Health Connect · counts in background';
+  if (source === 'pedometer') return 'Phone step counter · counts in background';
+  if (source === 'accelerometer') return 'Accelerometer · active while app is open';
+  return 'Step tracking off';
 }
 
 export function HabitRow({
@@ -60,6 +62,7 @@ export function HabitRow({
   onToggleStepTracking,
   onResetSteps,
 }: HabitRowProps) {
+  const reducedMotion = useReducedMotion();
   const isWalking = habit.type === 'walking';
   const status = log?.status ?? (isPast ? 'missed' : 'pending');
   const isCompleted = status === 'completed';
@@ -72,6 +75,22 @@ export function HabitRow({
     ? computeWalkingProgressPercent(currentSteps, habit.target)
     : getHabitLogProgressPercent(status);
   const accent = theme.habitAccents[habit.type] ?? theme.habitAccents.custom;
+
+  const checkScale = useRef(new Animated.Value(1)).current;
+  const prevCompleted = useRef(isCompleted);
+
+  useEffect(() => {
+    if (isCompleted && !prevCompleted.current && !reducedMotion) {
+      checkScale.setValue(0.82);
+      Animated.spring(checkScale, {
+        toValue: 1,
+        friction: 6,
+        tension: 140,
+        useNativeDriver: true,
+      }).start();
+    }
+    prevCompleted.current = isCompleted;
+  }, [checkScale, isCompleted, reducedMotion]);
 
   const statusLabel = isCompleted
     ? 'Completed'
@@ -97,226 +116,258 @@ export function HabitRow({
       ? theme.warning
       : theme.textMuted;
 
+  const progressColor = isCompleted
+    ? theme.success
+    : isPartial
+      ? theme.warning
+      : isWalking
+        ? theme.primary
+        : accent.color;
+
   return (
     <View
       style={[
         styles.card,
         {
           backgroundColor: theme.card,
-          borderColor: isCompleted ? theme.success : isPartial ? theme.warning : theme.border,
-          opacity: isSkipped || isPast ? 0.8 : 1,
-          shadowColor: theme.isDark ? '#000' : '#0F172A',
+          borderColor: theme.border,
+          opacity: isSkipped || isPast ? 0.78 : 1,
         },
       ]}
     >
       <View style={styles.topRow}>
         <Pressable
-          onPress={isEditable && !isWalking ? onCompleted : undefined}
+          onPress={
+            isEditable && !isWalking
+              ? () => {
+                  triggerLightHaptic(reducedMotion);
+                  onCompleted();
+                }
+              : undefined
+          }
           disabled={!isEditable || isWalking}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: isCompleted, disabled: !isEditable || isWalking }}
           accessibilityLabel={`${habit.name}, target ${habit.target} ${habit.unit}, status ${statusLabel}`}
           style={[
-            styles.checkTouch,
+            styles.iconTouch,
             {
               backgroundColor: isCompleted
-                ? theme.success
+                ? theme.successBg
                 : isPartial
                   ? theme.warningBg
                   : isSkipped
                     ? theme.cardMuted
                     : accent.bg,
-              borderColor: isCompleted
-                ? theme.success
-                : isPartial
-                  ? theme.warning
-                  : isSkipped
-                    ? theme.border
-                    : accent.color,
             },
           ]}
         >
-          {isCompleted ? (
-            <Ionicons name="checkmark" size={22} color="#FFFFFF" />
-          ) : isPartial ? (
-            <Ionicons name="pie-chart-outline" size={20} color={theme.warning} />
-          ) : isSkipped ? (
-            <Ionicons name="remove" size={20} color={theme.textMuted} />
-          ) : isMissed ? (
-            <Ionicons name="close-outline" size={20} color={theme.textMuted} />
-          ) : (
-            <Ionicons name={HABIT_ICONS[habit.type]} size={20} color={accent.color} />
-          )}
+          <Animated.View style={{ transform: [{ scale: checkScale }] }}>
+            {isCompleted ? (
+              <Ionicons name="checkmark" size={22} color={theme.success} />
+            ) : isPartial ? (
+              <Ionicons name="pie-chart-outline" size={20} color={theme.warning} />
+            ) : isSkipped ? (
+              <Ionicons name="remove" size={20} color={theme.textMuted} />
+            ) : isMissed ? (
+              <Ionicons name="close-outline" size={20} color={theme.textMuted} />
+            ) : (
+              <Ionicons name={HABIT_ICONS[habit.type]} size={20} color={accent.color} />
+            )}
+          </Animated.View>
         </Pressable>
 
         <Pressable onPress={onEdit} style={styles.titleArea} accessibilityLabel={`Edit ${habit.name}`}>
-          <Text
-            style={{
-              fontSize: 16 * scaleFactor,
-              fontWeight: '700',
-              color: theme.text,
-              textDecorationLine: isCompleted ? 'line-through' : 'none',
-            }}
-          >
-            {habit.name}
-          </Text>
-          <View style={styles.metaRow}>
-            <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted }}>
-              {isWalking
-                ? `${formatNumber(currentSteps)} / ${formatNumber(habit.target)} ${habit.unit}`
-                : `Target: ${formatNumber(habit.target)} ${habit.unit}`}
-            </Text>
+          <View style={styles.headerLine}>
+            <AppText
+              weight="semibold"
+              numberOfLines={1}
+              style={{
+                flex: 1,
+                fontSize: 16 * scaleFactor,
+                color: theme.text,
+                textDecorationLine: isCompleted ? 'line-through' : 'none',
+              }}
+            >
+              {habit.name}
+            </AppText>
             <View style={[styles.badge, { backgroundColor: statusBg }]}>
-              <Text style={{ fontSize: 11 * scaleFactor, fontWeight: '700', color: statusColor }}>
+              <AppText weight="semibold" style={{ fontSize: 11 * scaleFactor, color: statusColor }}>
                 {statusLabel}
-              </Text>
+              </AppText>
             </View>
             {isPast ? (
               <View style={[styles.badge, styles.lockBadge, { backgroundColor: theme.cardMuted }]}>
                 <Ionicons name="lock-closed-outline" size={11} color={theme.textMuted} />
-                <Text style={{ fontSize: 11 * scaleFactor, fontWeight: '700', color: theme.textMuted }}>
-                  Locked
-                </Text>
               </View>
             ) : null}
           </View>
-          <View style={[styles.progressTrack, { backgroundColor: theme.cardMuted }]}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  width: `${progressPercent}%`,
-                  backgroundColor: isCompleted ? theme.success : isPartial ? theme.warning : accent.color,
-                },
-              ]}
-            />
-          </View>
+
           {isWalking ? (
-            <Text style={{ fontSize: 11 * scaleFactor, color: theme.textMuted, marginTop: 2 }}>
+            <View style={styles.walkingStatRow}>
+              <AppText weight="bold" tabular style={{ fontSize: 22 * scaleFactor, color: theme.text }}>
+                {formatNumber(currentSteps)}
+              </AppText>
+              <AppText
+                weight="regular"
+                tabular
+                style={{ fontSize: 13 * scaleFactor, color: theme.textMuted }}
+              >
+                / {formatNumber(habit.target)} {habit.unit}
+              </AppText>
+            </View>
+          ) : (
+            <AppText
+              weight="regular"
+              tabular
+              style={{ fontSize: 13 * scaleFactor, color: theme.textMuted }}
+            >
+              Target: {formatNumber(habit.target)} {habit.unit}
+            </AppText>
+          )}
+
+          <AnimatedProgressBar
+            percent={progressPercent}
+            color={progressColor}
+            trackColor={theme.cardMuted}
+            height={isWalking ? 6 : 4}
+            style={{ marginTop: 4 }}
+          />
+
+          {isWalking ? (
+            <AppText
+              weight="regular"
+              style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, marginTop: 2 }}
+            >
               {formatStepSourceLabel(
                 stepTrackingEnabled ? (activeStepSource ?? log?.source) : log?.value ? log.source : null,
               )}
-            </Text>
+            </AppText>
           ) : null}
         </Pressable>
       </View>
 
       {isEditable && isWalking ? (
-        <View style={styles.walkingActions}>
-          <View style={styles.walkingFooter}>
-            <View style={styles.trackingToggleRow}>
-              <Text style={{ fontSize: 13 * scaleFactor, fontWeight: '700', color: theme.text }}>
-                Step tracking
-              </Text>
-              <Switch
-                value={Boolean(stepTrackingEnabled) && !isSkipped}
-                disabled={isSkipped}
-                onValueChange={(val) => onToggleStepTracking?.(val)}
-                accessibilityLabel={`Step tracking for ${habit.name}`}
-              />
-            </View>
-            <Pressable
+        <View style={styles.walkingControls}>
+          <View style={[styles.trackingToggleRow, { backgroundColor: theme.cardMuted }]}>
+            <AppText weight="medium" style={{ fontSize: 13 * scaleFactor, color: theme.text }}>
+              Step tracking
+            </AppText>
+            <Switch
+              value={Boolean(stepTrackingEnabled) && !isSkipped}
+              disabled={isSkipped}
+              onValueChange={(val) => onToggleStepTracking?.(val)}
+              trackColor={{ false: theme.border, true: theme.primarySoft }}
+              thumbColor={Boolean(stepTrackingEnabled) && !isSkipped ? theme.primary : theme.textMuted}
+              accessibilityLabel={`Step tracking for ${habit.name}`}
+            />
+          </View>
+          <View style={styles.walkingSecondaryActions}>
+            {onResetSteps ? (
+              <PressableScale
+                haptic
+                onPress={onResetSteps}
+                accessibilityRole="button"
+                accessibilityLabel="Reset today's steps"
+                style={[styles.subtleActionBtn, { backgroundColor: theme.cardMuted }]}
+              >
+                <Ionicons name="refresh-outline" size={15} color={theme.textMuted} />
+                <AppText weight="medium" style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
+                  Reset steps
+                </AppText>
+              </PressableScale>
+            ) : null}
+            <PressableScale
+              haptic
               onPress={onSkip}
               accessibilityRole="button"
               accessibilityState={{ selected: isSkipped }}
               accessibilityLabel={`Skip ${habit.name}`}
               style={[
-                styles.skipActionBtn,
-                {
-                  backgroundColor: isSkipped ? theme.textMuted : theme.cardMuted,
-                  borderColor: theme.border,
-                },
+                styles.subtleActionBtn,
+                { backgroundColor: isSkipped ? theme.primarySoft : theme.cardMuted },
               ]}
             >
-              <Text
+              <AppText
+                weight="semibold"
                 style={{
-                  fontSize: 13 * scaleFactor,
-                  fontWeight: '700',
-                  color: isSkipped ? '#FFFFFF' : theme.textMuted,
+                  fontSize: 12 * scaleFactor,
+                  color: isSkipped ? theme.primary : theme.textMuted,
                 }}
               >
-                Skip
-              </Text>
-            </Pressable>
+                {isSkipped ? 'Skipped' : 'Skip'}
+              </AppText>
+            </PressableScale>
           </View>
-          {onResetSteps ? (
-            <Pressable
-              onPress={onResetSteps}
-              accessibilityRole="button"
-              accessibilityLabel="Reset today's steps"
-              style={[
-                styles.resetStepsBtn,
-                { backgroundColor: theme.cardMuted, borderColor: theme.border },
-              ]}
-            >
-              <Ionicons name="refresh-outline" size={15} color={theme.textMuted} />
-              <Text style={{ fontSize: 12 * scaleFactor, fontWeight: '700', color: theme.textMuted }}>
-                Reset today's steps
-              </Text>
-            </Pressable>
-          ) : null}
         </View>
       ) : isEditable ? (
         <View style={styles.actionsRow}>
-          <Pressable
-            onPress={onCompleted}
-            accessibilityRole="button"
-            accessibilityState={{ selected: isCompleted }}
-            accessibilityLabel={`Mark ${habit.name} completed`}
-            style={[
-              styles.actionBtn,
-              {
-                backgroundColor: isCompleted ? theme.success : theme.successBg,
-                borderColor: theme.success,
-              },
-            ]}
-          >
-            <Ionicons
-              name={isCompleted ? 'checkmark-circle' : 'checkmark-circle-outline'}
-              size={16}
-              color={isCompleted ? '#FFFFFF' : theme.success}
-            />
-            <Text
-              style={{
-                fontSize: 13 * scaleFactor,
-                fontWeight: '700',
-                color: isCompleted ? '#FFFFFF' : theme.success,
-              }}
+          <View style={{ flex: 1 }}>
+            <PressableScale
+              haptic
+              onPress={onCompleted}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isCompleted }}
+              accessibilityLabel={`Mark ${habit.name} completed`}
+              style={[
+                styles.actionBtn,
+                {
+                  backgroundColor: isCompleted ? theme.successBg : theme.cardMuted,
+                  borderColor: isCompleted ? theme.success : 'transparent',
+                },
+              ]}
             >
-              Completed
-            </Text>
-          </Pressable>
+              <Ionicons
+                name={isCompleted ? 'checkmark-circle' : 'checkmark-circle-outline'}
+                size={16}
+                color={isCompleted ? theme.success : theme.textMuted}
+              />
+              <AppText
+                weight="semibold"
+                style={{
+                  fontSize: 13 * scaleFactor,
+                  color: isCompleted ? theme.success : theme.text,
+                }}
+              >
+                Completed
+              </AppText>
+            </PressableScale>
+          </View>
 
-          <Pressable
-            onPress={onPartial}
-            accessibilityRole="button"
-            accessibilityState={{ selected: isPartial }}
-            accessibilityLabel={`Mark ${habit.name} partial`}
-            style={[
-              styles.actionBtn,
-              {
-                backgroundColor: isPartial ? theme.warning : theme.warningBg,
-                borderColor: theme.warning,
-              },
-            ]}
-          >
-            <Ionicons
-              name={isPartial ? 'pie-chart' : 'pie-chart-outline'}
-              size={16}
-              color={isPartial ? '#FFFFFF' : theme.warning}
-            />
-            <Text
-              style={{
-                fontSize: 13 * scaleFactor,
-                fontWeight: '700',
-                color: isPartial ? '#FFFFFF' : theme.warning,
-              }}
+          <View style={{ flex: 1 }}>
+            <PressableScale
+              haptic
+              onPress={onPartial}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isPartial }}
+              accessibilityLabel={`Mark ${habit.name} partial`}
+              style={[
+                styles.actionBtn,
+                {
+                  backgroundColor: isPartial ? theme.warningBg : theme.cardMuted,
+                  borderColor: isPartial ? theme.warning : 'transparent',
+                },
+              ]}
             >
-              Partial
-            </Text>
-          </Pressable>
+              <Ionicons
+                name={isPartial ? 'pie-chart' : 'pie-chart-outline'}
+                size={16}
+                color={isPartial ? theme.warning : theme.textMuted}
+              />
+              <AppText
+                weight="semibold"
+                style={{
+                  fontSize: 13 * scaleFactor,
+                  color: isPartial ? theme.warning : theme.text,
+                }}
+              >
+                Partial
+              </AppText>
+            </PressableScale>
+          </View>
 
-          <Pressable
+          <PressableScale
+            haptic
             onPress={onSkip}
             accessibilityRole="button"
             accessibilityState={{ selected: isSkipped }}
@@ -324,21 +375,21 @@ export function HabitRow({
             style={[
               styles.skipActionBtn,
               {
-                backgroundColor: isSkipped ? theme.textMuted : theme.cardMuted,
-                borderColor: theme.border,
+                backgroundColor: isSkipped ? theme.primarySoft : theme.cardMuted,
+                borderColor: isSkipped ? theme.primary : 'transparent',
               },
             ]}
           >
-            <Text
+            <AppText
+              weight="semibold"
               style={{
                 fontSize: 13 * scaleFactor,
-                fontWeight: '700',
-                color: isSkipped ? '#FFFFFF' : theme.textMuted,
+                color: isSkipped ? theme.primary : theme.textMuted,
               }}
             >
               Skip
-            </Text>
-          </Pressable>
+            </AppText>
+          </PressableScale>
         </View>
       ) : null}
     </View>
@@ -347,66 +398,54 @@ export function HabitRow({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 18,
-    borderWidth: 1,
+    borderRadius: RADIUS.lg + 2,
+    borderWidth: StyleSheet.hairlineWidth,
     padding: 14,
     gap: 12,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  checkTouch: {
+  iconTouch: {
     width: 48,
     height: 48,
-    borderRadius: 15,
-    borderWidth: 1.5,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   titleArea: {
     flex: 1,
-    gap: 5,
+    gap: 4,
   },
-  metaRow: {
+  headerLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
+    gap: SPACING.sm,
+  },
+  walkingStatRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
   },
   badge: {
     paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 999,
+    borderRadius: RADIUS.pill,
   },
   lockBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-  },
-  progressTrack: {
-    height: 7,
-    borderRadius: 999,
-    overflow: 'hidden',
-    marginTop: 2,
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 999,
+    paddingHorizontal: 6,
   },
   actionsRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: SPACING.sm,
   },
   actionBtn: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 48,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
@@ -415,41 +454,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   skipActionBtn: {
-    minHeight: 44,
+    minHeight: 48,
     minWidth: 68,
-    borderRadius: 12,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
   },
-  walkingActions: {
-    gap: 8,
+  walkingControls: {
+    gap: SPACING.sm,
   },
-  walkingFooter: {
+  trackingToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    paddingHorizontal: 12,
+    minHeight: 48,
+    borderRadius: RADIUS.md,
   },
-  resetStepsBtn: {
-    minHeight: 40,
-    borderRadius: 12,
-    borderWidth: 1,
+  walkingSecondaryActions: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  subtleActionBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: RADIUS.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     paddingHorizontal: 12,
-  },
-  trackingToggleRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    minHeight: 44,
-    borderRadius: 12,
-    backgroundColor: 'rgba(148, 163, 184, 0.12)',
   },
 });

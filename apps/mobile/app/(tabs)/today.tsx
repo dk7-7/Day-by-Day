@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import {
   addDays,
-  computeDailyCourseMinutes,
   computeDailyProgress,
   formatReadableDate,
   getCourseTasksDueOnDate,
@@ -17,12 +16,14 @@ import {
 import { HabitRow } from '../../src/components/HabitRow';
 import { ProgressRing } from '../../src/components/ProgressRing';
 import { UndoToast } from '../../src/components/UndoToast';
+import { AppText, PressableScale } from '../../src/components/ui';
 import {
   startWalkingStepTracker,
   type StepTrackingSource,
 } from '../../src/services/steps';
 import { useAppStore } from '../../src/store/useAppStore';
-import { getTextScaleFactor, useAppTheme } from '../../src/theme';
+import { getTextScaleFactor, RADIUS, SPACING, useAppTheme } from '../../src/theme';
+import { triggerLightHaptic, useReducedMotion } from '../../src/utils/motion';
 
 export default function TodayScreen() {
   const router = useRouter();
@@ -56,10 +57,12 @@ export default function TodayScreen() {
   const insets = useSafeAreaInsets();
   const theme = useAppTheme(profile?.theme);
   const scaleFactor = getTextScaleFactor(profile?.textScale);
+  const reducedMotion = useReducedMotion();
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [activeStepSource, setActiveStepSource] = useState<StepTrackingSource | null>(null);
   const [stepResetToken, setStepResetToken] = useState(0);
+  const [expandedTasks, setExpandedTasks] = useState<Record<string, boolean>>({});
   const requestStepPermissionRef = useRef(false);
 
   const tz = profile?.timezone || 'UTC';
@@ -77,10 +80,6 @@ export default function TodayScreen() {
   const progress = useMemo(
     () => computeDailyProgress(habitsDue, courseTasksDue, logsByKey, selectedDate),
     [habitsDue, courseTasksDue, logsByKey, selectedDate],
-  );
-  const budgetUsage = useMemo(
-    () => computeDailyCourseMinutes(courses, selectedDate),
-    [courses, selectedDate],
   );
   const missedYesterday = useMemo(
     () => getMissedYesterdayItems(habits, courses, logsByKey, todayKey),
@@ -100,8 +99,8 @@ export default function TodayScreen() {
     });
 
     const interval = setInterval(() => {
-      const latestKey = toLocalDateKeyInTimezone(tz);
-      if (latestKey !== todayKey) {
+      const latest = toLocalDateKeyInTimezone(tz);
+      if (latest !== todayKey) {
         checkRollover();
       }
     }, 30_000);
@@ -207,42 +206,61 @@ export default function TodayScreen() {
     setStatusBanner('Unfinished course tasks shifted forward starting today.');
   };
 
-  const budgetMinutes = profile?.dailyStudyBudgetMinutes ?? 60;
-  const overBudget = budgetUsage.totalMinutes > budgetMinutes;
+  const isViewingToday = selectedDate === todayKey;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right']}>
-      <ScrollView contentContainerStyle={styles.container}>
-        {/* Header & Date Switcher */}
+      <ScrollView
+        contentContainerStyle={[styles.container, { paddingBottom: 108 + insets.bottom }]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Clean Header & Compact Date Switcher */}
         <View style={styles.headerRow}>
-          <View>
-            <Text style={{ fontSize: 24 * scaleFactor, fontWeight: '800', color: theme.text }}>
+          <View style={{ flex: 1 }}>
+            <AppText weight="bold" style={{ fontSize: 27 * scaleFactor, color: theme.text }}>
               {formatReadableDate(selectedDate, todayKey)}
-            </Text>
-            <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted }}>{selectedDate}</Text>
+            </AppText>
+            <AppText
+              weight="medium"
+              tabular
+              style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, marginTop: 2 }}
+            >
+              {selectedDate}
+            </AppText>
           </View>
 
-          <View style={styles.dateControls}>
+          <View style={[styles.dateControls, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Pressable
               onPress={() => setSelectedDate(addDays(selectedDate, -1))}
               accessibilityLabel="Previous day"
-              style={[styles.iconBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
+              style={styles.dateIconBtn}
             >
-              <Ionicons name="chevron-back" size={20} color={theme.text} />
+              <Ionicons name="chevron-back" size={18} color={theme.text} />
             </Pressable>
             <Pressable
               onPress={() => setSelectedDate(todayKey)}
               accessibilityLabel="Jump to today"
-              style={[styles.todayPill, { backgroundColor: theme.card, borderColor: theme.border }]}
+              style={[
+                styles.todayPill,
+                isViewingToday && { backgroundColor: theme.primarySoft },
+              ]}
             >
-              <Text style={{ color: theme.text, fontWeight: '600', fontSize: 13 }}>Today</Text>
+              <AppText
+                weight="semibold"
+                style={{
+                  color: isViewingToday ? theme.primary : theme.textMuted,
+                  fontSize: 12 * scaleFactor,
+                }}
+              >
+                Today
+              </AppText>
             </Pressable>
             <Pressable
               onPress={() => setSelectedDate(addDays(selectedDate, 1))}
               accessibilityLabel="Next day"
-              style={[styles.iconBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
+              style={styles.dateIconBtn}
             >
-              <Ionicons name="chevron-forward" size={20} color={theme.text} />
+              <Ionicons name="chevron-forward" size={18} color={theme.text} />
             </Pressable>
           </View>
         </View>
@@ -254,13 +272,13 @@ export default function TodayScreen() {
             style={[styles.noticeCard, { backgroundColor: theme.warningBg, borderColor: theme.warning }]}
           >
             <Ionicons name="cloud-offline-outline" size={18} color={theme.warning} />
-            <Text style={{ flex: 1, color: theme.text, fontSize: 13 }}>
+            <AppText weight="medium" style={{ flex: 1, color: theme.text, fontSize: 13 * scaleFactor }}>
               {isSyncing
                 ? 'Syncing changes...'
                 : syncError
                   ? `${syncError} (${outboxCount} queued) — tap to retry`
                   : `${outboxCount} change(s) waiting to sync`}
-            </Text>
+            </AppText>
           </Pressable>
         )}
 
@@ -269,13 +287,15 @@ export default function TodayScreen() {
             onPress={() => setStatusBanner(null)}
             style={[styles.noticeCard, { backgroundColor: theme.cardMuted, borderColor: theme.border }]}
           >
-            <Text style={{ flex: 1, color: theme.text, fontSize: 13 }}>{statusBanner}</Text>
-            <Text style={{ color: theme.textMuted, fontWeight: '700' }}>×</Text>
+            <AppText weight="regular" style={{ flex: 1, color: theme.text, fontSize: 13 * scaleFactor }}>
+              {statusBanner}
+            </AppText>
+            <Ionicons name="close" size={16} color={theme.textMuted} />
           </Pressable>
         ) : null}
 
-        {/* Progress Ring Card */}
-        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+        {/* Daily Progress Highlight */}
+        <View style={[styles.heroCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
           <ProgressRing
             percent={progress.percent}
             completed={progress.completed}
@@ -286,34 +306,40 @@ export default function TodayScreen() {
         </View>
 
         {/* Gentle Missed-Yesterday Reschedule Prompt */}
-        {selectedDate === todayKey && missedYesterday.tasks.length > 0 && (
-          <View style={[styles.noticeCard, { backgroundColor: theme.card, borderColor: theme.primary }]}>
+        {isViewingToday && missedYesterday.tasks.length > 0 && (
+          <View style={[styles.noticeCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
+              <AppText weight="semibold" style={{ color: theme.text, fontSize: 14 * scaleFactor }}>
                 {missedYesterday.tasks.length} unfinished course task(s) from yesterday
-              </Text>
-              <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 2 }}>
+              </AppText>
+              <AppText weight="regular" style={{ color: theme.textMuted, fontSize: 12 * scaleFactor, marginTop: 2 }}>
                 Shift them forward to pick up smoothly from today.
-              </Text>
+              </AppText>
             </View>
-            <Pressable
+            <PressableScale
+              haptic
               onPress={() => void handleRescheduleMissed()}
-              style={[styles.reschedBtn, { backgroundColor: theme.primary }]}
+              style={[styles.reschedBtn, { backgroundColor: theme.primarySoft }]}
             >
-              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>Reschedule</Text>
-            </Pressable>
+              <AppText weight="semibold" style={{ color: theme.primary, fontSize: 13 * scaleFactor }}>
+                Reschedule
+              </AppText>
+            </PressableScale>
           </View>
         )}
 
         {/* Habits Section */}
-        <Text style={[styles.sectionTitle, { color: theme.text, fontSize: 16 * scaleFactor }]}>
+        <AppText
+          weight="semibold"
+          style={[styles.sectionTitle, { color: theme.text, fontSize: 18 * scaleFactor }]}
+        >
           Daily Habits
-        </Text>
+        </AppText>
         {habitsDue.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <Text style={{ color: theme.textMuted, fontSize: 14 }}>
+            <AppText weight="regular" style={{ color: theme.textMuted, fontSize: 14 * scaleFactor }}>
               No habits scheduled for this day. Tap + to add one.
-            </Text>
+            </AppText>
           </View>
         ) : (
           habitsDue.map((habit) => (
@@ -343,91 +369,125 @@ export default function TodayScreen() {
 
         {/* Course Tasks Section */}
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: theme.text, fontSize: 16 * scaleFactor }]}>
+          <AppText
+            weight="semibold"
+            style={[styles.sectionTitle, { color: theme.text, fontSize: 18 * scaleFactor }]}
+          >
             Course Tasks
-          </Text>
-          {courseTasksDue.length > 0 && (
-            <Text
-              style={{
-                fontSize: 12 * scaleFactor,
-                fontWeight: '600',
-                color: overBudget ? theme.warning : theme.textMuted,
-              }}
-            >
-              {budgetUsage.totalMinutes} / {budgetMinutes} min budget
-            </Text>
-          )}
+          </AppText>
         </View>
-
-        {overBudget && (
-          <View style={[styles.noticeCard, { backgroundColor: theme.warningBg, borderColor: theme.warning }]}>
-            <Ionicons name="time-outline" size={18} color={theme.warning} />
-            <Text style={{ flex: 1, color: theme.text, fontSize: 12 }}>
-              Today's combined courses ({budgetUsage.totalMinutes} min) exceed your {budgetMinutes} min daily study budget.
-            </Text>
-          </View>
-        )}
 
         {courseTasksDue.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <Text style={{ color: theme.textMuted, fontSize: 14 }}>
+            <AppText weight="regular" style={{ color: theme.textMuted, fontSize: 14 * scaleFactor }}>
               No course tasks due on this day.
-            </Text>
+            </AppText>
           </View>
         ) : (
           courseTasksDue.map(({ course, task }) => {
             const done = Boolean(task.doneAt);
             const pastDoneLocked =
               Boolean(task.doneAt) && toLocalDateKeyInTimezone(tz, new Date(task.doneAt!)) < todayKey;
+            const hasDetails = Boolean(task.details && task.details.trim().length > 0);
+            const isExpanded = Boolean(expandedTasks[task.id]);
+
             return (
-              <Pressable
+              <View
                 key={task.id}
-                onPress={() => {
-                  if (!pastDoneLocked) void toggleCourseTask(task.id, !done);
-                }}
-                disabled={pastDoneLocked}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: done, disabled: pastDoneLocked }}
                 style={[
                   styles.taskCard,
                   {
                     backgroundColor: theme.card,
-                    borderColor: done ? theme.success : theme.border,
+                    borderColor: theme.border,
+                    opacity: done ? 0.78 : 1,
                   },
                 ]}
               >
-                <View
-                  style={[
-                    styles.taskCheck,
-                    {
-                      backgroundColor: done ? theme.success : 'transparent',
-                      borderColor: done ? theme.success : theme.border,
-                    },
-                  ]}
+                <Pressable
+                  onPress={() => {
+                    if (pastDoneLocked) {
+                      setStatusBanner('Completed tasks from past days are locked.');
+                      return;
+                    }
+                    triggerLightHaptic(reducedMotion);
+                    void toggleCourseTask(task.id, !done);
+                  }}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: done }}
+                  accessibilityLabel={`${task.title}, ${course.title}`}
+                  style={styles.taskCheckHit}
                 >
-                  {done ? <Ionicons name="checkmark" size={20} color="#FFFFFF" /> : null}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text
+                  <View
+                    style={[
+                      styles.taskCheckBox,
+                      {
+                        backgroundColor: done ? theme.primary : 'transparent',
+                        borderColor: done ? theme.primary : theme.textMuted,
+                      },
+                    ]}
+                  >
+                    {done ? <Ionicons name="checkmark" size={15} color="#FFFFFF" /> : null}
+                  </View>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    if (hasDetails) {
+                      setExpandedTasks((prev) => ({ ...prev, [task.id]: !prev[task.id] }));
+                    } else {
+                      router.push({ pathname: '/course/[id]', params: { id: course.id } });
+                    }
+                  }}
+                  style={styles.taskBody}
+                >
+                  <AppText
+                    weight="semibold"
                     style={{
                       fontSize: 15 * scaleFactor,
-                      fontWeight: '600',
+                      lineHeight: 21 * scaleFactor,
                       color: theme.text,
                       textDecorationLine: done ? 'line-through' : 'none',
                     }}
                   >
                     {task.title}
-                  </Text>
-                  <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, marginTop: 2 }}>
-                    {course.title} · Day {task.dayNumber} · {task.estMinutes} min · {task.kind}
-                  </Text>
-                </View>
-              </Pressable>
+                  </AppText>
+
+                  {hasDetails ? (
+                    <AppText
+                      weight="regular"
+                      numberOfLines={isExpanded ? undefined : 2}
+                      style={{
+                        fontSize: 13 * scaleFactor,
+                        lineHeight: 18 * scaleFactor,
+                        color: theme.textMuted,
+                        marginTop: 3,
+                      }}
+                    >
+                      {task.details}
+                    </AppText>
+                  ) : null}
+
+                  <View style={styles.taskMetaRow}>
+                    <AppText
+                      weight="medium"
+                      style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}
+                    >
+                      {course.title} · Day {task.dayNumber} · {task.estMinutes} min · {task.kind}
+                    </AppText>
+                    {hasDetails ? (
+                      <AppText
+                        weight="medium"
+                        style={{ fontSize: 11 * scaleFactor, color: theme.primary }}
+                      >
+                        {isExpanded ? 'Less' : 'Details'}
+                      </AppText>
+                    ) : null}
+                  </View>
+                </Pressable>
+              </View>
             );
           })
         )}
-
-        <View style={{ height: 120 + insets.bottom }} />
       </ScrollView>
 
       <UndoToast
@@ -446,56 +506,100 @@ export default function TodayScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  container: { padding: 16, gap: 12 },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  dateControls: { flexDirection: 'row', gap: 6, alignItems: 'center' },
-  iconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
+  container: { paddingHorizontal: SPACING.md, paddingTop: SPACING.md, gap: 12 },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  dateControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: RADIUS.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 3,
+  },
+  dateIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: RADIUS.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
   todayPill: {
-    minHeight: 44,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderWidth: 1,
+    minHeight: 38,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.sm,
     justifyContent: 'center',
+    alignItems: 'center',
   },
-  card: { borderRadius: 16, borderWidth: 1, padding: 16 },
+  heroCard: {
+    borderRadius: RADIUS.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: SPACING.md,
+  },
   noticeCard: {
-    borderRadius: 14,
-    borderWidth: 1,
+    borderRadius: RADIUS.lg,
+    borderWidth: StyleSheet.hairlineWidth,
     padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
   reschedBtn: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 10,
+    minHeight: 40,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.sm + 2,
     justifyContent: 'center',
   },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 },
-  sectionTitle: { fontWeight: '700', marginTop: 4 },
-  emptyCard: { borderRadius: 14, borderWidth: 1, padding: 16 },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: SPACING.sm,
+  },
+  sectionTitle: {
+    marginTop: SPACING.xs,
+  },
+  emptyCard: {
+    borderRadius: RADIUS.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: SPACING.md,
+  },
   taskCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 14,
+    borderRadius: RADIUS.lg + 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12,
+    paddingRight: 14,
+    paddingLeft: 6,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 4,
+  },
+  taskCheckHit: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  taskCheckBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    borderWidth: 1.75,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  taskBody: {
+    flex: 1,
+    paddingTop: 4,
+  },
+  taskMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-  },
-  taskCheck: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginTop: 6,
   },
 });

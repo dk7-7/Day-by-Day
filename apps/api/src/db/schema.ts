@@ -16,7 +16,6 @@ export const users = pgTable('users', {
   displayName: text('display_name').notNull(),
   timezone: text('timezone').notNull().default('UTC'),
   leetcodeUsername: text('leetcode_username').notNull().default(''),
-  dailyStudyBudgetMinutes: integer('daily_study_budget_minutes').notNull().default(60),
   remindersEnabled: boolean('reminders_enabled').notNull().default(true),
   quietHoursEnabled: boolean('quiet_hours_enabled').notNull().default(true),
   quietHoursStart: text('quiet_hours_start').notNull().default('22:00'),

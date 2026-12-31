@@ -27,8 +27,6 @@ export const LIMITS = {
   MAX_COURSE_DAYS: 90,
   MIN_MINUTES_PER_DAY: 5,
   MAX_MINUTES_PER_DAY: 360,
-  MIN_DAILY_BUDGET: 10,
-  MAX_DAILY_BUDGET: 480,
 } as const;
 
 export interface UserProfile {
@@ -37,7 +35,6 @@ export interface UserProfile {
   displayName: string;
   timezone: string;
   leetcodeUsername: string;
-  dailyStudyBudgetMinutes: number;
   remindersEnabled: boolean;
   quietHoursEnabled: boolean;
   quietHoursStart: string;
@@ -234,7 +231,6 @@ export type SyncMutation =
           UserProfile,
           | 'timezone'
           | 'leetcodeUsername'
-          | 'dailyStudyBudgetMinutes'
           | 'remindersEnabled'
           | 'quietHoursEnabled'
           | 'quietHoursStart'

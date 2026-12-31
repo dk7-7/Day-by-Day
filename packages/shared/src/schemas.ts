@@ -39,7 +39,6 @@ export const updateHabitSchema = createHabitSchema.partial().extend({
 export const updateProfileSchema = z.object({
   timezone: z.string().min(1).max(64).optional(),
   leetcodeUsername: z.string().trim().max(LIMITS.USERNAME_MAX).optional(),
-  dailyStudyBudgetMinutes: z.number().int().min(LIMITS.MIN_DAILY_BUDGET).max(LIMITS.MAX_DAILY_BUDGET).optional(),
   remindersEnabled: z.boolean().optional(),
   quietHoursEnabled: z.boolean().optional(),
   quietHoursStart: timeHHMMSchema.optional(),

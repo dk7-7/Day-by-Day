@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeCourseProgress,
-  computeDailyCourseMinutes,
   computeDailyProgress,
   computeDashboardSummary,
   computeHabitStreak,
@@ -225,10 +224,6 @@ describe('habitLogic', () => {
       createdAt: '2026-12-27T00:00:00Z',
       updatedAt: '2026-12-27T00:00:00Z',
     };
-    expect(computeDailyCourseMinutes([course], '2026-12-27')).toEqual({
-      totalMinutes: 45,
-      pendingMinutes: 45,
-    });
     expect(computeCourseProgress(course).nextTask?.id).toBe('t1');
     expect(isTimeInQuietHours('23:30', '22:00', '07:00')).toBe(true);
     expect(isTimeInQuietHours('09:00', '22:00', '07:00')).toBe(false);

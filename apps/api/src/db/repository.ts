@@ -129,7 +129,6 @@ function mapUser(row: typeof users.$inferSelect): UserProfile {
     displayName: row.displayName,
     timezone: row.timezone,
     leetcodeUsername: row.leetcodeUsername,
-    dailyStudyBudgetMinutes: row.dailyStudyBudgetMinutes,
     remindersEnabled: row.remindersEnabled,
     quietHoursEnabled: row.quietHoursEnabled,
     quietHoursStart: row.quietHoursStart,
@@ -237,9 +236,6 @@ export class PostgresRepository implements CadenceRepository {
       .set({
         ...(patch.timezone !== undefined ? { timezone: patch.timezone } : {}),
         ...(patch.leetcodeUsername !== undefined ? { leetcodeUsername: patch.leetcodeUsername } : {}),
-        ...(patch.dailyStudyBudgetMinutes !== undefined
-          ? { dailyStudyBudgetMinutes: patch.dailyStudyBudgetMinutes }
-          : {}),
         ...(patch.remindersEnabled !== undefined ? { remindersEnabled: patch.remindersEnabled } : {}),
         ...(patch.quietHoursEnabled !== undefined ? { quietHoursEnabled: patch.quietHoursEnabled } : {}),
         ...(patch.quietHoursStart !== undefined ? { quietHoursStart: patch.quietHoursStart } : {}),

@@ -1,12 +1,5 @@
 import React, { useMemo } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,8 +12,14 @@ import {
   logsArrayToMap,
   toLocalDateKeyInTimezone,
 } from '@cadence/shared';
+import {
+  AnimatedProgressBar,
+  AppText,
+  CourseBadgeIcon,
+  PressableScale,
+} from '../../src/components/ui';
 import { useAppStore } from '../../src/store/useAppStore';
-import { getTextScaleFactor, useAppTheme } from '../../src/theme';
+import { getTextScaleFactor, RADIUS, SPACING, useAppTheme } from '../../src/theme';
 
 export default function DashboardScreen() {
   const router = useRouter();
@@ -53,9 +52,9 @@ export default function DashboardScreen() {
     return (
       <SafeAreaView style={[styles.safe, styles.center, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right']}>
         <ActivityIndicator size="large" color={theme.primary} />
-        <Text style={{ fontSize: 14 * scaleFactor, color: theme.textMuted, marginTop: 10 }}>
+        <AppText weight="medium" style={{ fontSize: 14 * scaleFactor, color: theme.textMuted, marginTop: 10 }}>
           Loading dashboard...
-        </Text>
+        </AppText>
       </SafeAreaView>
     );
   }
@@ -64,210 +63,215 @@ export default function DashboardScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right']}>
-      <ScrollView contentContainerStyle={styles.container}>
-        <Text style={{ fontSize: 26 * scaleFactor, fontWeight: '800', color: theme.text }}>
+      <ScrollView
+        contentContainerStyle={[styles.container, { paddingBottom: 108 + insets.bottom }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <AppText weight="bold" style={{ fontSize: 27 * scaleFactor, color: theme.text }}>
           Dashboard
-        </Text>
+        </AppText>
 
         {isEmpty ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={[styles.emptyIcon, { backgroundColor: theme.primarySoft }]}>
-              <Ionicons name="sparkles-outline" size={28} color={theme.primary} />
+              <Ionicons name="stats-chart-outline" size={26} color={theme.primary} />
             </View>
-            <Text style={{ fontSize: 18 * scaleFactor, fontWeight: '800', color: theme.text, textAlign: 'center' }}>
+            <AppText
+              weight="semibold"
+              style={{ fontSize: 18 * scaleFactor, color: theme.text, textAlign: 'center' }}
+            >
               Your dashboard is ready
-            </Text>
-            <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, textAlign: 'center', lineHeight: 20 }}>
-              Add your first daily habit or create a self-made course to see your streaks, charts, and to-dos here.
-            </Text>
+            </AppText>
+            <AppText
+              weight="regular"
+              style={{
+                fontSize: 14 * scaleFactor,
+                color: theme.textMuted,
+                textAlign: 'center',
+                lineHeight: 20 * scaleFactor,
+              }}
+            >
+              Add your first daily habit or create a course to see your streaks, charts, and to-dos here.
+            </AppText>
             <View style={styles.emptyActions}>
-              <Pressable
+              <PressableScale
+                haptic
                 onPress={() => router.push('/habit-modal')}
                 style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
                 accessibilityRole="button"
               >
-                <Ionicons name="add-circle-outline" size={18} color="#ffffff" />
-                <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 14 * scaleFactor }}>
+                <Ionicons name="add" size={18} color="#ffffff" />
+                <AppText weight="semibold" style={{ color: '#ffffff', fontSize: 14 * scaleFactor }}>
                   Add habit
-                </Text>
-              </Pressable>
-              <Pressable
+                </AppText>
+              </PressableScale>
+              <PressableScale
+                haptic
                 onPress={() => router.push('/create-course')}
                 style={[styles.secondaryBtn, { backgroundColor: theme.cardMuted, borderColor: theme.border }]}
                 accessibilityRole="button"
               >
                 <Ionicons name="book-outline" size={18} color={theme.text} />
-                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 * scaleFactor }}>
+                <AppText weight="semibold" style={{ color: theme.text, fontSize: 14 * scaleFactor }}>
                   Create course
-                </Text>
-              </Pressable>
+                </AppText>
+              </PressableScale>
             </View>
           </View>
         ) : (
           <>
-            {/* 1. Today */}
-            <Text style={[styles.sectionHeader, { color: theme.text, fontSize: 17 * scaleFactor }]}>
-              Today
-            </Text>
-            <View style={styles.statGrid}>
-              <View style={[styles.statCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <View style={[styles.statIcon, { backgroundColor: theme.primarySoft }]}>
-                  <Ionicons name="checkmark-circle-outline" size={20} color={theme.primary} />
+            {/* Grouped Overview Metrics */}
+            <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <View style={styles.metricsRow}>
+                <View style={styles.metricCell}>
+                  <AppText weight="bold" tabular style={{ fontSize: 24 * scaleFactor, color: theme.text }}>
+                    {summary.todayHabitsDone}
+                    <AppText weight="medium" style={{ fontSize: 15 * scaleFactor, color: theme.textMuted }}>
+                      /{summary.todayHabitsTotal}
+                    </AppText>
+                  </AppText>
+                  <AppText weight="medium" style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
+                    Habits today
+                  </AppText>
                 </View>
-                <Text style={{ fontSize: 22 * scaleFactor, fontWeight: '800', color: theme.text }}>
-                  {summary.todayHabitsDone}/{summary.todayHabitsTotal}
-                </Text>
-                <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, fontWeight: '600' }}>
-                  Habits done
-                </Text>
-              </View>
-              <View style={[styles.statCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <View style={[styles.statIcon, { backgroundColor: theme.successBg }]}>
-                  <Ionicons name="list-outline" size={20} color={theme.success} />
+
+                <View style={[styles.metricDivider, { backgroundColor: theme.border }]} />
+
+                <View style={styles.metricCell}>
+                  <AppText weight="bold" tabular style={{ fontSize: 24 * scaleFactor, color: theme.text }}>
+                    {summary.todayTasksDone}
+                    <AppText weight="medium" style={{ fontSize: 15 * scaleFactor, color: theme.textMuted }}>
+                      /{summary.todayTasksTotal}
+                    </AppText>
+                  </AppText>
+                  <AppText weight="medium" style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
+                    Course to-dos
+                  </AppText>
                 </View>
-                <Text style={{ fontSize: 22 * scaleFactor, fontWeight: '800', color: theme.text }}>
-                  {summary.todayTasksDone}/{summary.todayTasksTotal}
-                </Text>
-                <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, fontWeight: '600' }}>
-                  Course to-dos
-                </Text>
               </View>
+
+              {activeHabits.length > 0 && (
+                <>
+                  <View style={[styles.horizontalDivider, { backgroundColor: theme.border }]} />
+                  <View style={styles.metricsRow}>
+                    <View style={styles.metricCell}>
+                      <AppText weight="bold" tabular style={{ fontSize: 20 * scaleFactor, color: theme.primary }}>
+                        {streaks.current}d
+                      </AppText>
+                      <AppText weight="medium" style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
+                        Current streak
+                      </AppText>
+                    </View>
+
+                    <View style={[styles.metricDivider, { backgroundColor: theme.border }]} />
+
+                    <View style={styles.metricCell}>
+                      <AppText weight="bold" tabular style={{ fontSize: 20 * scaleFactor, color: theme.text }}>
+                        {streaks.best}d
+                      </AppText>
+                      <AppText weight="medium" style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
+                        Best streak
+                      </AppText>
+                    </View>
+
+                    <View style={[styles.metricDivider, { backgroundColor: theme.border }]} />
+
+                    <View style={styles.metricCell}>
+                      <AppText weight="bold" tabular style={{ fontSize: 20 * scaleFactor, color: theme.success }}>
+                        {streaks.weekRate}%
+                      </AppText>
+                      <AppText weight="medium" style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
+                        7-day rate
+                      </AppText>
+                    </View>
+                  </View>
+                </>
+              )}
             </View>
 
-            {/* 2. Needs attention */}
-            <Text style={[styles.sectionHeader, { color: theme.text, fontSize: 17 * scaleFactor }]}>
-              Needs attention
-            </Text>
-            {summary.overdueTasks.length === 0 ? (
-              <View style={[styles.card, styles.inlineNotice, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <Ionicons name="checkmark-done-circle-outline" size={20} color={theme.success} />
-                <Text style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, fontWeight: '600', flex: 1 }}>
-                  No overdue course to-dos. You are caught up.
-                </Text>
-              </View>
-            ) : (
+            {/* Needs attention (only prominent when overdue exists) */}
+            {summary.overdueTasks.length > 0 ? (
               <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
                 <View style={styles.cardHeaderRow}>
                   <View style={styles.badgeRow}>
                     <Ionicons name="alert-circle-outline" size={18} color={theme.warning} />
-                    <Text style={{ fontSize: 14 * scaleFactor, fontWeight: '700', color: theme.text }}>
+                    <AppText weight="semibold" style={{ fontSize: 15 * scaleFactor, color: theme.text }}>
                       {summary.overdueTasks.length} overdue {summary.overdueTasks.length === 1 ? 'to-do' : 'to-dos'}
-                    </Text>
+                    </AppText>
                   </View>
                 </View>
                 {summary.overdueTasks.map(({ course, task }) => (
-                  <Pressable
+                  <PressableScale
                     key={task.id}
                     onPress={() => router.push(`/course/${course.id}`)}
-                    style={[styles.overdueRow, { backgroundColor: theme.cardMuted, borderColor: theme.border }]}
+                    style={[styles.overdueRow, { backgroundColor: theme.cardMuted }]}
                     accessibilityRole="button"
                   >
                     <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={{ fontSize: 14 * scaleFactor, fontWeight: '700', color: theme.text }}>
+                      <AppText weight="semibold" numberOfLines={1} style={{ fontSize: 14 * scaleFactor, color: theme.text }}>
                         {task.title}
-                      </Text>
-                      <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
+                      </AppText>
+                      <AppText weight="regular" style={{ fontSize: 12 * scaleFactor, color: theme.textMuted }}>
                         {course.title} · Due {task.dueDate}
-                      </Text>
+                      </AppText>
                     </View>
-                    <View style={[styles.statusTag, { backgroundColor: theme.warningBg }]}>
-                      <Ionicons name="time-outline" size={13} color={theme.warning} />
-                      <Text style={{ fontSize: 11 * scaleFactor, fontWeight: '700', color: theme.warning }}>
-                        Overdue
-                      </Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-                  </Pressable>
+                    <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+                  </PressableScale>
                 ))}
               </View>
-            )}
-
-            {/* 3. Habits */}
-            <Text style={[styles.sectionHeader, { color: theme.text, fontSize: 17 * scaleFactor }]}>
-              Habits
-            </Text>
-            {activeHabits.length === 0 ? (
-              <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <Text style={{ fontSize: 14 * scaleFactor, fontWeight: '700', color: theme.text }}>
-                  No active habits yet
-                </Text>
-                <Pressable
-                  onPress={() => router.push('/habit-modal')}
-                  style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
-                  accessibilityRole="button"
-                >
-                  <Ionicons name="add-circle-outline" size={18} color="#ffffff" />
-                  <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 14 * scaleFactor }}>
-                    Add habit
-                  </Text>
-                </Pressable>
+            ) : summary.activeCourses.length > 0 ? (
+              <View style={[styles.inlineNotice, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <Ionicons name="checkmark-done-circle-outline" size={18} color={theme.success} />
+                <AppText weight="medium" style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, flex: 1 }}>
+                  No overdue course to-dos. You are caught up.
+                </AppText>
               </View>
-            ) : (
-              <>
-                <View style={styles.statGrid}>
-                  <View style={[styles.statCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                    <View style={[styles.statIcon, { backgroundColor: theme.primarySoft }]}>
-                      <Ionicons name="flame" size={18} color={theme.primary} />
-                    </View>
-                    <Text style={{ fontSize: 22 * scaleFactor, fontWeight: '800', color: theme.text }}>
-                      {streaks.current}d
-                    </Text>
-                    <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, fontWeight: '600' }}>
-                      Current streak
-                    </Text>
-                  </View>
-                  <View style={[styles.statCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                    <View style={[styles.statIcon, { backgroundColor: theme.warningBg }]}>
-                      <Ionicons name="trophy" size={18} color={theme.warning} />
-                    </View>
-                    <Text style={{ fontSize: 22 * scaleFactor, fontWeight: '800', color: theme.text }}>
-                      {streaks.best}d
-                    </Text>
-                    <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, fontWeight: '600' }}>
-                      Best streak
-                    </Text>
-                  </View>
-                  <View style={[styles.statCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                    <View style={[styles.statIcon, { backgroundColor: theme.successBg }]}>
-                      <Ionicons name="checkmark-done" size={18} color={theme.success} />
-                    </View>
-                    <Text style={{ fontSize: 22 * scaleFactor, fontWeight: '800', color: theme.text }}>
-                      {streaks.weekRate}%
-                    </Text>
-                    <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, fontWeight: '600' }}>
-                      7-day rate
-                    </Text>
-                  </View>
-                </View>
+            ) : null}
 
+            {/* Habits Analytics */}
+            {activeHabits.length > 0 && (
+              <>
                 <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                  <Text style={[styles.sectionTitle, { color: theme.text }]}>Last 7 days</Text>
+                  <AppText weight="semibold" style={{ fontSize: 16 * scaleFactor, color: theme.text }}>
+                    Last 7 days
+                  </AppText>
                   <View style={styles.barsRow}>
                     {weeklyBars.map((bar) => (
                       <View key={bar.dateKey} style={styles.barCol}>
-                        <Text style={{ fontSize: 10, color: theme.textMuted, fontWeight: '600' }}>
+                        <AppText
+                          weight="medium"
+                          tabular
+                          style={{
+                            fontSize: 10 * scaleFactor,
+                            color: bar.isToday ? theme.primary : theme.textMuted,
+                          }}
+                        >
                           {bar.percent}%
-                        </Text>
+                        </AppText>
                         <View style={[styles.barTrack, { backgroundColor: theme.cardMuted }]}>
                           <View
                             style={[
                               styles.barFill,
                               {
-                                height: `${Math.max(6, bar.percent)}%`,
-                                backgroundColor: bar.isToday ? theme.primary : theme.success,
+                                height: `${Math.max(8, bar.percent)}%`,
+                                backgroundColor: bar.isToday
+                                  ? theme.primary
+                                  : theme.isDark
+                                    ? '#2E4C7D'
+                                    : '#93C5FD',
                               },
                             ]}
                           />
                         </View>
-                        <Text
+                        <AppText
+                          weight={bar.isToday ? 'bold' : 'medium'}
                           style={{
-                            fontSize: 11,
+                            fontSize: 11 * scaleFactor,
                             color: bar.isToday ? theme.primary : theme.textMuted,
-                            fontWeight: '700',
                           }}
                         >
                           {bar.label}
-                        </Text>
+                        </AppText>
                       </View>
                     ))}
                   </View>
@@ -275,13 +279,19 @@ export default function DashboardScreen() {
 
                 <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
                   <View style={styles.heatHeader}>
-                    <Text style={[styles.sectionTitle, { color: theme.text }]}>10-week calendar</Text>
+                    <AppText weight="semibold" style={{ fontSize: 16 * scaleFactor, color: theme.text }}>
+                      10-week activity
+                    </AppText>
                     <View style={styles.legendRow}>
-                      <Text style={{ fontSize: 10, color: theme.textMuted }}>Less</Text>
+                      <AppText weight="regular" style={{ fontSize: 10, color: theme.textMuted }}>
+                        Less
+                      </AppText>
                       {theme.heatColors.map((c, idx) => (
                         <View key={idx} style={[styles.legendCell, { backgroundColor: c }]} />
                       ))}
-                      <Text style={{ fontSize: 10, color: theme.textMuted }}>More</Text>
+                      <AppText weight="regular" style={{ fontSize: 10, color: theme.textMuted }}>
+                        More
+                      </AppText>
                     </View>
                   </View>
                   <View style={styles.heatGrid}>
@@ -297,7 +307,7 @@ export default function DashboardScreen() {
                                 backgroundColor: cell.isFuture
                                   ? 'transparent'
                                   : theme.heatColors[cell.level],
-                                borderColor: cell.isToday ? theme.text : 'transparent',
+                                borderColor: cell.isToday ? theme.primary : 'transparent',
                                 borderWidth: cell.isToday ? 1.5 : 0,
                               },
                             ]}
@@ -308,134 +318,145 @@ export default function DashboardScreen() {
                   </View>
                 </View>
 
-                <Text style={[styles.sectionTitle, { color: theme.text, marginTop: 4 }]}>
-                  By habit (14-day rate)
-                </Text>
-                {activeHabits.map((h) => {
-                  const s = computeHabitStreak(h, logsMap, todayKey);
-                  const accent = theme.habitAccents[h.type] ?? theme.habitAccents.custom;
-                  return (
-                    <View
-                      key={h.id}
-                      style={[styles.habitStatRow, { backgroundColor: theme.card, borderColor: theme.border }]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 15 * scaleFactor, fontWeight: '700', color: theme.text }}>
-                          {h.name}
-                        </Text>
-                        <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, marginTop: 2 }}>
-                          Streak: {s.current}d · Best: {s.best}d
-                        </Text>
+                <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, gap: 0 }]}>
+                  <AppText
+                    weight="semibold"
+                    style={{ fontSize: 16 * scaleFactor, color: theme.text, marginBottom: 8 }}
+                  >
+                    Habit consistency (14-day)
+                  </AppText>
+                  {activeHabits.map((h, idx) => {
+                    const s = computeHabitStreak(h, logsMap, todayKey);
+                    const accent = theme.habitAccents[h.type] ?? theme.habitAccents.custom;
+                    return (
+                      <View
+                        key={h.id}
+                        style={[
+                          styles.habitStatRow,
+                          idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <AppText weight="semibold" style={{ fontSize: 14 * scaleFactor, color: theme.text }}>
+                            {h.name}
+                          </AppText>
+                          <AppText
+                            weight="regular"
+                            tabular
+                            style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, marginTop: 1 }}
+                          >
+                            {s.current}d streak · Best {s.best}d
+                          </AppText>
+                        </View>
+                        <View style={[styles.ratePill, { backgroundColor: accent.bg }]}>
+                          <AppText
+                            weight="bold"
+                            tabular
+                            style={{ fontSize: 13 * scaleFactor, color: accent.color }}
+                          >
+                            {s.completionRate14d}%
+                          </AppText>
+                        </View>
                       </View>
-                      <View style={[styles.ratePill, { backgroundColor: accent.bg }]}>
-                        <Text style={{ fontSize: 14 * scaleFactor, fontWeight: '800', color: accent.color }}>
-                          {s.completionRate14d}%
-                        </Text>
-                      </View>
-                    </View>
-                  );
-                })}
+                    );
+                  })}
+                </View>
               </>
             )}
 
-            {/* 4. Courses */}
+            {/* Courses Section (consistent with Courses screen) */}
             <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionHeader, { color: theme.text, fontSize: 17 * scaleFactor }]}>
+              <AppText weight="semibold" style={{ fontSize: 18 * scaleFactor, color: theme.text }}>
                 Courses
-              </Text>
-              <Text style={{ fontSize: 13 * scaleFactor, fontWeight: '700', color: theme.textMuted }}>
+              </AppText>
+              <AppText weight="medium" tabular style={{ fontSize: 13 * scaleFactor, color: theme.textMuted }}>
                 {summary.activeCourses.length} active
-              </Text>
+              </AppText>
             </View>
             {summary.activeCourses.length === 0 ? (
-              <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <Text style={{ fontSize: 14 * scaleFactor, fontWeight: '700', color: theme.text }}>
-                  No active courses yet
-                </Text>
-                <Pressable
+              <View style={[styles.inlineNotice, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <AppText weight="regular" style={{ fontSize: 13 * scaleFactor, color: theme.textMuted, flex: 1 }}>
+                  No active courses yet.
+                </AppText>
+                <PressableScale
+                  haptic
                   onPress={() => router.push('/create-course')}
-                  style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
-                  accessibilityRole="button"
+                  style={[styles.inlineCreateBtn, { backgroundColor: theme.primarySoft }]}
                 >
-                  <Ionicons name="book-outline" size={18} color="#ffffff" />
-                  <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 14 * scaleFactor }}>
+                  <AppText weight="semibold" style={{ color: theme.primary, fontSize: 12 * scaleFactor }}>
                     Create course
-                  </Text>
-                </Pressable>
+                  </AppText>
+                </PressableScale>
               </View>
             ) : (
               summary.activeCourses.map((row) => {
+                const isDone = row.percent >= 100;
                 const behind = row.overdueCount > 0;
-                const statusLabel = behind
-                  ? `${row.overdueCount} ${row.overdueCount === 1 ? 'to-do' : 'to-dos'} behind`
-                  : 'On track';
                 return (
-                  <Pressable
+                  <PressableScale
                     key={row.course.id}
                     onPress={() => router.push(`/course/${row.course.id}`)}
                     style={[styles.courseCard, { backgroundColor: theme.card, borderColor: theme.border }]}
                     accessibilityRole="button"
                   >
                     <View style={styles.courseTopRow}>
+                      <CourseBadgeIcon courseId={row.course.id} theme={theme} isDone={isDone} size={38} />
                       <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 16 * scaleFactor, fontWeight: '800', color: theme.text }}>
-                          {row.course.title}
-                        </Text>
-                        <Text style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, marginTop: 2 }}>
-                          {row.completed}/{row.total} to-dos · {row.percent}% done
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.statusTag,
-                          { backgroundColor: behind ? theme.warningBg : theme.successBg },
-                        ]}
-                      >
-                        <Ionicons
-                          name={behind ? 'alert-circle-outline' : 'checkmark-circle-outline'}
-                          size={14}
-                          color={behind ? theme.warning : theme.success}
-                        />
-                        <Text
-                          style={{
-                            fontSize: 11 * scaleFactor,
-                            fontWeight: '700',
-                            color: behind ? theme.warning : theme.success,
-                          }}
+                        <AppText
+                          weight="semibold"
+                          numberOfLines={1}
+                          style={{ fontSize: 15 * scaleFactor, color: theme.text }}
                         >
-                          {statusLabel}
-                        </Text>
+                          {row.course.title}
+                        </AppText>
+                        <AppText
+                          weight="regular"
+                          tabular
+                          style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, marginTop: 1 }}
+                        >
+                          {row.completed}/{row.total} to-dos ·{' '}
+                          <AppText style={{ color: behind ? theme.warning : theme.success }}>
+                            {behind ? `${row.overdueCount} behind` : 'On track'}
+                          </AppText>
+                        </AppText>
                       </View>
+                      <AppText
+                        weight="bold"
+                        tabular
+                        style={{
+                          fontSize: 15 * scaleFactor,
+                          color: isDone ? theme.success : theme.text,
+                        }}
+                      >
+                        {row.percent}%
+                      </AppText>
                     </View>
 
-                    <View style={[styles.progressTrack, { backgroundColor: theme.cardMuted }]}>
-                      <View
-                        style={[
-                          styles.progressFill,
-                          { width: `${row.percent}%`, backgroundColor: theme.primary },
-                        ]}
-                      />
-                    </View>
+                    <AnimatedProgressBar
+                      percent={row.percent}
+                      color={isDone ? theme.success : theme.primary}
+                      trackColor={theme.cardMuted}
+                      height={5}
+                    />
 
                     <View style={styles.courseBottomRow}>
-                      <Text
+                      <AppText
+                        weight="regular"
                         numberOfLines={1}
                         style={{ fontSize: 12 * scaleFactor, color: theme.textMuted, flex: 1 }}
                       >
                         {row.nextTask
                           ? `Next: ${row.nextTask.title} (${row.nextTask.dueDate})`
                           : 'All to-dos completed'}
-                      </Text>
-                      <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+                      </AppText>
+                      <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
                     </View>
-                  </Pressable>
+                  </PressableScale>
                 );
               })
             )}
           </>
         )}
-
-        <View style={{ height: 120 + insets.bottom }} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -444,90 +465,125 @@ export default function DashboardScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center' },
-  container: { padding: 16, gap: 14 },
-  sectionHeader: { fontWeight: '800', marginTop: 4 },
-  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
-  statGrid: { flexDirection: 'row', gap: 10 },
-  statCard: {
-    flex: 1,
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 14,
-    alignItems: 'center',
-    gap: 6,
+  container: { paddingHorizontal: SPACING.md, paddingTop: SPACING.md, gap: 12 },
+  card: {
+    borderRadius: RADIUS.lg + 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: SPACING.md,
+    gap: 12,
   },
-  statIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  card: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 12 },
-  inlineNotice: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  overdueRow: {
+  metricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  metricCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  metricDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 32,
+  },
+  horizontalDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
+  },
+  inlineNotice: {
+    borderRadius: RADIUS.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 12,
-    minHeight: 52,
   },
-  statusTag: {
+  inlineCreateBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: RADIUS.sm + 2,
+  },
+  cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  overdueRow: {
+    borderRadius: RADIUS.md,
+    padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
+    gap: 10,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '800' },
-  barsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', height: 136, gap: 8 },
-  barCol: { flex: 1, alignItems: 'center', gap: 6, height: '100%' },
-  barTrack: { flex: 1, width: '100%', maxWidth: 28, borderRadius: 10, justifyContent: 'flex-end', overflow: 'hidden' },
-  barFill: { width: '100%', borderRadius: 10 },
+  barsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', gap: 8, paddingTop: 4 },
+  barCol: { flex: 1, alignItems: 'center', gap: 6 },
+  barTrack: {
+    width: '100%',
+    maxWidth: 28,
+    height: 88,
+    borderRadius: 6,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  barFill: { width: '100%', borderRadius: 6 },
   heatHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   legendRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendCell: { width: 10, height: 10, borderRadius: 3 },
-  heatGrid: { flexDirection: 'row', justifyContent: 'space-between', gap: 5 },
-  heatCol: { flex: 1, gap: 5 },
-  heatCell: { aspectRatio: 1, borderRadius: 5 },
+  heatGrid: { flexDirection: 'row', justifyContent: 'space-between', gap: 4 },
+  heatCol: { flex: 1, gap: 4 },
+  heatCell: { aspectRatio: 1, borderRadius: 3 },
   habitStatRow: {
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 14,
+    paddingVertical: 10,
     flexDirection: 'row',
-    alignItems: 'center',
-  },
-  ratePill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
-  courseCard: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 10, minHeight: 48 },
-  courseTopRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
-  courseBottomRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  progressTrack: { height: 7, borderRadius: 999, overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: 999 },
-  emptyCard: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 20,
     alignItems: 'center',
     gap: 12,
   },
-  emptyIcon: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  emptyActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 4 },
+  ratePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: SPACING.xs,
+  },
+  courseCard: {
+    borderRadius: RADIUS.lg + 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: SPACING.md,
+    gap: 10,
+  },
+  courseTopRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  courseBottomRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  emptyCard: {
+    borderRadius: RADIUS.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 24,
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyActions: { flexDirection: 'row', gap: 10, marginTop: 6, flexWrap: 'wrap', justifyContent: 'center' },
   primaryBtn: {
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 14,
-    minHeight: 48,
   },
   secondaryBtn: {
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.md,
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    minHeight: 48,
   },
 });
